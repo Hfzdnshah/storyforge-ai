@@ -30,6 +30,8 @@ describe("creator template A", () => {
     expect(edgesTo(wf, "final_mux", "audio")).toEqual(["final_mixv"]); expect(edgesTo(wf, "final_mixv", "bed")).toEqual(["final_bed"]); expect(edgesTo(wf, "preview_mux", "audio")).toEqual(["preview_mixv"]);
     expect(edgesTo(wf, "final_render", "gate")).toEqual(["approve_look", "approve_preview", "approve_script"]);
     expect(compileCreatorWorkflow(brief).nodes.some(n => n.type === "voice.tts_local")).toBe(false);
+    const vp = (l: "en" | "ms", v?: string) => compileCreatorWorkflow({ ...brief, language: l, voice: { engine: "espeak-ng", ...(v ? { voice: v } : {}) } }).nodes.find(n => n.id === "final_voice")!.params;
+    expect(vp("ms")).toMatchObject({ voice: "ms" }); expect(vp("en")).toMatchObject({ voice: "en" }); expect(vp("ms", "id")).toMatchObject({ voice: "id" });
     expect(() => compileCreatorWorkflow({ ...brief, voice: { engine: "espeak-ng", voice: "en; rm -rf /" } })).toThrow();
   });
   it("heuristic fallback is labelled and splits duration into 5 scenes", () => {

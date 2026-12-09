@@ -77,7 +77,7 @@ export function compileCreatorWorkflow(rawBrief: unknown, opts: CreatorOptions =
   const nodes: Workflow["nodes"] = []; const edges: Workflow["edges"] = []; let ei = 0;
   const N = (nid: string, type: string, params: P, c: number, r: number, label?: string) => nodes.push({ id: nid, type, version: 1, params, position: { x: col(c), y: r * 150 }, ...(label ? { label } : {}) });
   const E = (f: string, fp: string, t: string, tp: string) => edges.push({ id: `e${++ei}`, from: { nodeId: f, port: fp }, to: { nodeId: t, port: tp } });
-  const vo = brief.voice; const voiceParams: P = vo ? { engine: vo.engine, ...(vo.voice ? { voice: vo.voice } : {}), ...(vo.wpm ? { wpm: vo.wpm } : {}), ...(vo.model ? { model: vo.model } : {}) } : {};
+  const vo = brief.voice; const voiceParams: P = vo ? { engine: vo.engine, ...(vo.engine === "espeak-ng" ? { voice: vo.voice ?? brief.language } : vo.voice ? { voice: vo.voice } : {}), ...(vo.wpm ? { wpm: vo.wpm } : {}), ...(vo.model ? { model: vo.model } : {}) } : {};
   const W = Math.round(1080 * finalScale), H = Math.round(1920 * finalScale);
 
   N("script", "core.script_inline", { script, heuristic }, 0, 0, heuristic ? "Script (heuristic offline draft)" : opts.scriptSource?.startsWith("ollama:") ? `Script (local AI: ${opts.scriptSource.slice(7)})` : "Script (Claude JSON)");
