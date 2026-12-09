@@ -35,7 +35,9 @@ Submit an approved job with `storyforge publishing run --job ID` (dry-run unless
 Live runs need a key (env `ZERNIO_API_KEY`), `STORYFORGE_PUBLISH_LIVE=1`, `--live`, owner consent; after a failed create, `retry` demands proof no remote post exists (list posts) before `confirmNotPostedRemotely`.
 
 ## Deferred / blocked
-Node Studio Pro, analytics/autopilot/Command Office, asset library, subtitle styling, voice-over wiring, migration runner.
+- Needs owner decision: opt-in cloud LLM/TTS providers (spec wants spend caps; conflicts with the no-paid-API rule), AI Command Office adapter (needs the real endpoint docs; no assumed endpoints).
+- Cannot be verified here: Windows packaging/PowerShell scripts, real ComfyUI/Ollama/Piper runs (only fake servers; espeak-ng verified for real).
+- Not built: per-word caption timing (needs a local aligner such as whisper, user-installed), more built-in styles/renderers, scene-artwork colour variants (needs renderer theming), asset library, analytics/autopilot, Node Studio Pro (groups, scene map, node packs), DB migration runner.
 
 ## Next recommended
 One real end-to-end run of each integration before adding features.
