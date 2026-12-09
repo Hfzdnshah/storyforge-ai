@@ -29,6 +29,15 @@ async function startApi() {
     const J = async (m, u, body) => { const r = await page.request.fetch(base + u, { method: m, data: body, headers: { "content-type": "application/json" } }); let j; try { j = await r.json(); } catch {} return { status: r.status(), body: j }; };
     let projectId, workflowId, runIds = [];
 
+    await step("shell: empty dashboard, sidebar collapse persists, log panel", async () => {
+      await page.goto(base + "/"); await page.getByTestId("dashboard").waitFor();
+      await page.getByText("No videos yet").waitFor(); await shot("00-dashboard-empty");
+      const w0 = (await page.locator(".sidebar").boundingBox()).width; await page.getByTestId("sidebar-toggle").click();
+      await page.waitForFunction(w => document.querySelector(".sidebar").getBoundingClientRect().width < w - 100, w0, { timeout: 3000 });
+      await page.reload(); await page.getByTestId("dashboard").waitFor();
+      assert((await page.locator(".sidebar").boundingBox()).width < 80, "collapsed state persists across reload");
+      await page.getByTestId("sidebar-toggle").click(); await page.getByTestId("nav-log").click(); await page.getByTestId("diag-panel").waitFor(); await page.getByTestId("nav-log").click();
+    });
     await step("creator: create low-res project", async () => {
       await page.goto(base + "/creator"); await page.getByLabel("Title").fill("Last Lantern");
       await page.getByLabel("Idea").fill("A fox finds a glowing lantern in a dark forest and must choose whether to keep it.");
@@ -98,6 +107,12 @@ async function startApi() {
     });
 
     let wid;
+    await step("shell: dashboard lists the project; creator shows preview stage and inspector", async () => {
+      await page.getByTestId("nav-dashboard").click(); await page.getByTestId("project-card").first().waitFor();
+      assert((await page.getByTestId("project-card").count()) === 1, "one project card"); await shot("00b-dashboard-project");
+      await page.getByTestId("project-card").first().click(); await page.waitForURL(/\/creator\/proj_/);
+      await page.getByTestId("inspector").waitFor(); await page.getByRole("button", { name: /^1\s/ }).first().click(); await page.getByText(/^Scene 1$/).waitFor(); await shot("00c-creator-three-panel");
+    });
     await step("studio: add, connect with type check, autosave, undo", async () => {
       const w = await J("POST", "/api/workflows", { schemaVersion: 1, id: "wf_e2e_blank", revision: 1, name: "E2E blank", nodes: [], edges: [], outputs: [] }); assert(w.status === 201, "create wf"); wid = w.body.id;
       await page.goto(`${base}/studio/${wid}`); await page.getByTestId("add-core.style_preset").waitFor();

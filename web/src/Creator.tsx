@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api, errMsg, type AssetRef, type CreatorProject, type NodeDetail, type NodeRunView, type StyleInfo, type WorkflowSummary } from "./api";
 import { AssetView, Badge } from "./shared";
 import type { Nav } from "./App";
+import { Splitter, usePanelSize } from "./Panels";
+import { explain, useNotify } from "./notify";
 
 const GATES = [
   { node: "approve_script", title: "1. Script", blurb: "Narration and scene beats" },
@@ -9,6 +11,8 @@ const GATES = [
   { node: "approve_preview", title: "3. Preview", blurb: "Opening cut with sound bed" },
   { node: "approve_export", title: "4. Export", blurb: "Final render and QA report" },
 ] as const;
+/** A node that was replayed from cache counts as done: its approval is still valid for identical inputs. */
+export const isDone = (s?: string) => s === "succeeded" || s === "cached";
 const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 const short = (h?: string) => (h ? h.slice(0, 12) : "");
 
@@ -17,24 +21,26 @@ export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
   const [projects, setProjects] = useState<WorkflowSummary[]>([]);
   const [form, setForm] = useState({ title: "", idea: "", language: "en", durationSeconds: 15, styleId: "SF01", draft: false });
   const [creating, setCreating] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const { fail } = useNotify();
+  const [leftW, setLeftW] = usePanelSize("creator.left", 320, 240, 480);
+  const [rightW, setRightW] = usePanelSize("creator.right", 320, 240, 520);
 
-  useEffect(() => { api.styles().then(s => { setStyles(s); if (s.length) setForm(f => (s.some(x => x.id === f.styleId) ? f : { ...f, styleId: s[0].id })); }).catch(e => setErr(errMsg(e))); }, []);
+  useEffect(() => { api.styles().then(s => { setStyles(s); if (s.length) setForm(f => (s.some(x => x.id === f.styleId) ? f : { ...f, styleId: s[0].id })); }).catch(e => fail(e, "styles")); }, [fail]);
   const refreshProjects = useCallback(() => api.workflows().then(w => setProjects(w.filter(x => x.creatorProjectId))).catch(() => {}), []);
   useEffect(() => { refreshProjects(); }, [refreshProjects, projectId]);
 
   const create = async () => {
-    setCreating(true); setErr(null);
+    setCreating(true);
     try {
       const options = form.draft ? { finalScale: 0.25, previewScale: 0.25, openingSeconds: 2 } : undefined;
       const r = await api.createCreator({ brief: { title: form.title, idea: form.idea, language: form.language, durationSeconds: form.durationSeconds, styleId: form.styleId }, ...(options ? { options } : {}) });
       nav("creator", r.projectId);
-    } catch (e) { setErr(errMsg(e)); } finally { setCreating(false); }
+    } catch (e) { fail(e, "create-project"); } finally { setCreating(false); }
   };
   const valid = form.title.trim().length > 0 && form.idea.trim().length > 0;
 
   return (
-    <div className="creator">
+    <div className="creator" style={{ "--l": `${leftW}px`, "--r": projectId ? `${rightW}px` : "0px" } as React.CSSProperties}>
       <aside className="side" aria-label="New project">
         <h3 style={{ marginTop: 0 }}>New video</h3>
         <label className="field"><span>Title</span><input aria-label="Title" value={form.title} maxLength={120} onChange={e => setForm({ ...form, title: e.target.value })} /></label>
@@ -48,15 +54,17 @@ export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
         <label className="row" style={{ marginBottom: 12 }}><input type="checkbox" style={{ width: "auto" }} aria-label="Draft quality" checked={form.draft} onChange={e => setForm({ ...form, draft: e.target.checked })} /> Draft quality (25% resolution, 2 s opening; quick check, not for publishing)</label>
         <button className="primary" disabled={!valid || creating} onClick={create} data-testid="create-project">{creating ? "Creating..." : "Create project"}</button>
         <div className="muted" style={{ marginTop: 8 }}>Script is a clearly labelled offline draft built from your idea; edit or replace it in Node Studio.</div>
-        {err && <div className="banner err" role="alert" style={{ marginTop: 10, borderRadius: 6 }}>{err}</div>}
         {projects.length > 0 && <><h3>Projects</h3>{projects.map(p => <button key={p.id} className="ghost" style={{ display: "block", width: "100%", textAlign: "left", marginBottom: 3, borderColor: p.creatorProjectId === projectId ? "var(--amber)" : undefined }} onClick={() => nav("creator", p.creatorProjectId)}>{p.name}{p.customized ? " (customized)" : ""}</button>)}</>}
       </aside>
-      <div className="content">{projectId ? <Project key={projectId} id={projectId} nav={nav} /> : <div className="muted" style={{ maxWidth: 560 }}><h2 style={{ color: "var(--text)" }}>Creator Mode</h2>Describe an idea. StoryForge builds an editable graph with four approval gates (script, look, preview, export) and renders on this machine with no GPU. Each approval is bound to the exact artifact and graph revision you reviewed.</div>}</div>
+      <Splitter size={leftW} set={setLeftW} side="left" label="Resize project panel" min={240} max={480} />
+      {projectId ? <Project key={projectId} id={projectId} nav={nav} rightW={rightW} setRightW={setRightW} /> : <div className="content"><div className="muted" style={{ maxWidth: 560 }}><h2 style={{ color: "var(--text)" }}>Creator Mode</h2>Describe an idea. StoryForge builds an editable graph with four approval gates (script, look, preview, export) and renders on this machine with no GPU. Each approval is bound to the exact artifact and graph revision you reviewed.</div></div>}
     </div>
   );
 }
 
-function Project({ id, nav }: { id: string; nav: Nav }) {
+function Project({ id, nav, rightW, setRightW }: { id: string; nav: Nav; rightW: number; setRightW: (n: number) => void }) {
+  const { fail } = useNotify();
+  const [scenes, setScenes] = useState<any[]>([]); const [frames, setFrames] = useState<AssetRef[]>([]); const [sel, setSel] = useState<string | null>(null);
   const [p, setP] = useState<CreatorProject | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -71,29 +79,36 @@ function Project({ id, nav }: { id: string; nav: Nav }) {
   const active = !!run && !TERMINAL.has(run.status) && run.status !== "waiting_approval";
   useEffect(() => {
     if (!run) return;
-    for (const g of GATES) if (nodeRuns.get(g.node)?.status === "succeeded" && !bound[`${run.id}:${g.node}`])
+    for (const g of GATES) if (isDone(nodeRuns.get(g.node)?.status) && !bound[`${run.id}:${g.node}`])
       api.nodeDetail(run.id, g.node).then(d => { const h = (d.outputs as any)?.approval?.artifactHash; if (h) setBound(b => ({ ...b, [`${run.id}:${g.node}`]: h })); }).catch(() => {});
   }, [run?.id, nodeRuns, bound]); // eslint-disable-line react-hooks/exhaustive-deps
   const upstreamOf = (gate: string) => wf?.edges.find(e => e.to.nodeId === gate && e.to.port === "in")?.from.nodeId;
 
   const start = async () => {
-    if (!wf) return; setBusy(true); setErr(null);
-    try { await api.run(wf.id, wf.revision, []); await refresh(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    if (!wf) return; setBusy(true);
+    try { await api.run(wf.id, wf.revision, []); await refresh(); } catch (e) { fail(e, "start-run", { label: "Retry", run: start }); } finally { setBusy(false); }
   };
   const decide = async (gate: string, decision: "approve" | "reject") => {
-    const pa = pending.get(gate); if (!run || !pa) return; setBusy(true); setErr(null);
+    const pa = pending.get(gate); if (!run || !pa) return; setBusy(true);
     try { await api.approve(run.id, { nodeId: gate, artifactHash: pa.artifactHash, decision, actor: "owner" }); await refresh(); }
-    catch (e) { setErr(e instanceof ApiError && e.code === "STALE_APPROVAL" ? `Stale approval rejected: the artifact changed since you opened it. Review the current artifact and approve again.` : errMsg(e)); await refresh(); }
+    catch (e) { fail(e, "approve"); await refresh(); }
     finally { setBusy(false); }
   };
+  const scriptNode = upstreamOf("approve_script"), lookNode = upstreamOf("approve_look");
+  const scriptDone = !!run && !!scriptNode && isDone(nodeRuns.get(scriptNode)?.status);
+  const lookDone = !!run && !!lookNode && isDone(nodeRuns.get(lookNode)?.status);
+  useEffect(() => { if (run && scriptNode && scriptDone) api.nodeDetail(run.id, scriptNode).then(d => setScenes((d.outputs as any)?.script?.scenes ?? [])).catch(() => {}); }, [run?.id, scriptNode, scriptDone]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (run && lookNode && lookDone) api.nodeDetail(run.id, lookNode).then(d => setFrames(d.assets ?? [])).catch(() => {}); }, [run?.id, lookNode, lookDone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!p || !wf) return <div className="muted">{err ?? "Loading project..."}</div>;
   const meta: any = wf.meta ?? {};
   const final = [...p.artifacts].reverse().find(a => a.asset.mime === "video/mp4" && (a.nodeId === "approve_export" || a.nodeId === "export"));
   const waitingGate = GATES.find(g => pending.has(g.node));
 
+  const previewAsset = final?.asset ?? (waitingGate ? undefined : [...p.artifacts].reverse().find(x => x.asset.mime.startsWith("video/"))?.asset);
   return (
-    <div data-testid="project">
+    <>
+    <div className="content" data-testid="project">
       <div className="row" style={{ marginBottom: 6 }}>
         <h2 style={{ margin: 0 }}>{meta.title ?? wf.name}</h2>
         {run && <span data-testid="project-run-status" data-status={run.status}><Badge status={run.status} /></span>}
@@ -107,8 +122,13 @@ function Project({ id, nav }: { id: string; nav: Nav }) {
       </div>
       {p.customized && <div className="banner warn" style={{ borderRadius: 6, marginBottom: 10 }}>This graph was customized in Node Studio. Creator Mode shows it as-is and will never overwrite it.</div>}
       {stale && <div className="banner warn" role="status" data-testid="stale-banner" style={{ borderRadius: 6, marginBottom: 10 }}>The graph changed since this run (run on revision {run!.revision}, graph now {wf.revision}). Approvals below belong to the old revision and are disabled; start a new run.</div>}
-      {err && <div className="banner err" role="alert" data-testid="creator-error" style={{ borderRadius: 6, marginBottom: 10 }}>{err}</div>}
       {run?.status === "failed" && <div className="banner err" style={{ borderRadius: 6, marginBottom: 10 }}>Run failed: {run.nodes?.filter(n => n.status === "failed").map(n => `${n.nodeId}: ${n.error}`).join("; ") || run.error}</div>}
+
+      <div className="stage" aria-label="Video preview">
+        {previewAsset
+          ? <div data-testid={final ? "final-video" : undefined}><AssetView asset={previewAsset} label={final ? "final export" : "preview (not final)"} /><div className="muted" style={{ marginTop: 6 }}>{final ? "Served with HTTP Range, so you can seek without downloading the whole file." : "Preview only. Nothing is published until the export is approved."}</div></div>
+          : <div className="stage-empty" role="status"><div className="phone" aria-hidden><span>9:16</span></div><div><b>{!run ? "Nothing rendered yet" : active ? "Rendering…" : waitingGate ? `Waiting for you: ${waitingGate.title.replace(/^\d\. /, "")}` : "No video yet"}</b><div className="muted">{!run ? "Press Start to generate your script and storyboard." : "Your video appears here as soon as it is ready."}</div></div></div>}
+      </div>
 
       <div className="row" style={{ marginBottom: 14 }}>
         <button className="primary" onClick={start} disabled={busy || active || (run?.status === "waiting_approval" && !stale)} data-testid="start-run">{!run ? "Start" : run.status === "succeeded" ? "Run again" : run.status === "waiting_approval" ? (stale ? "Start new run" : "Waiting for your approval") : active ? "Running..." : "Restart"}</button>
@@ -118,13 +138,13 @@ function Project({ id, nav }: { id: string; nav: Nav }) {
       <div className="gates" role="list" aria-label="Approval gates">
         {GATES.map(g => {
           const nr: NodeRunView | undefined = nodeRuns.get(g.node); const pa = pending.get(g.node);
-          const state = pa ? "waiting" : nr?.status === "succeeded" ? "done" : nr?.status === "failed" ? "stale" : "";
+          const state = pa ? "waiting" : isDone(nr?.status) ? "done" : nr?.status === "failed" ? "stale" : "";
           return (
             <div key={g.node} role="listitem" className={`gate ${state}`} data-testid={`gate-${g.node}`} data-state={pa ? "waiting_approval" : nr?.status ?? "pending"}>
               <h4>{g.title}</h4>
               <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>{g.blurb}</div>
-              {pa ? <Badge status="waiting_approval">needs your review</Badge> : nr?.status === "succeeded" ? <Badge status="succeeded">approved</Badge> : nr?.status === "failed" ? <Badge status="failed">rejected</Badge> : <Badge status={nr?.status === "blocked" || !nr ? "queued" : nr.status}>{nr?.status === "blocked" || !nr ? "not reached" : undefined}</Badge>}
-              {nr?.status === "succeeded" && run && bound[`${run.id}:${g.node}`] && <div className="muted mono" style={{ marginTop: 4 }} title={bound[`${run.id}:${g.node}`]}>bound to {short(bound[`${run.id}:${g.node}`])}</div>}
+              {pa ? <Badge status="waiting_approval">needs your review</Badge> : isDone(nr?.status) ? <Badge status="succeeded">approved</Badge> : nr?.status === "failed" ? <Badge status="failed">rejected</Badge> : <Badge status={nr?.status === "blocked" || !nr ? "queued" : nr.status}>{nr?.status === "blocked" || !nr ? "not reached" : undefined}</Badge>}
+              {isDone(nr?.status) && run && bound[`${run.id}:${g.node}`] && <div className="muted mono" style={{ marginTop: 4 }} title={bound[`${run.id}:${g.node}`]}>bound to {short(bound[`${run.id}:${g.node}`])}</div>}
             </div>
           );
         })}
@@ -133,14 +153,45 @@ function Project({ id, nav }: { id: string; nav: Nav }) {
       {waitingGate && run && <ReviewCard key={`${run.id}:${waitingGate.node}:${pending.get(waitingGate.node)!.artifactHash}`} gate={waitingGate.node} title={waitingGate.title} runId={run.id} revision={run.revision} upstream={upstreamOf(waitingGate.node)} extraUpstream={waitingGate.node === "approve_export" ? "qa" : undefined}
         artifactHash={pending.get(waitingGate.node)!.artifactHash} disabled={busy || stale} onDecide={d => decide(waitingGate.node, d)} />}
 
-      {final && <div className="card" data-testid="final-video"><h3>Final video</h3><AssetView asset={final.asset} label="export" />
-        <div className="muted" style={{ marginTop: 6 }}>Served with HTTP Range, so you can seek without downloading the whole file.</div></div>}
       {run?.status === "succeeded" && final && <PublishPanel projectId={p.projectId} asset={final.asset} />}
 
       {p.artifacts.length > 0 && <details className="card"><summary>All artifacts ({p.artifacts.length})</summary><table className="t"><tbody>{p.artifacts.map((a, i) => <tr key={i}><td className="mono">{a.nodeId}</td><td>{a.asset.mime}</td><td className="mono">{a.asset.sha256.slice(0, 12)}</td><td><a href={`/api/assets/${a.asset.sha256}/content`} target="_blank" rel="noreferrer">open</a></td></tr>)}</tbody></table></details>}
     </div>
+    <Splitter size={rightW} set={setRightW} side="right" label="Resize inspector" min={240} max={520} />
+    <Inspector scenes={scenes} frames={frames} sel={sel} setSel={setSel} wf={wf} run={run} gates={GATES.map(g => ({ ...g, state: pending.has(g.node) ? "needs review" : isDone(nodeRuns.get(g.node)?.status) ? "approved" : "not reached" }))} nav={nav} />
+    </>
   );
 }
+
+/** Context-sensitive properties: the selected scene when one is chosen, otherwise the project. Read-only until Phase 2 adds editing. */
+function Inspector({ scenes, frames, sel, setSel, wf, run, gates, nav }: { scenes: any[]; frames: AssetRef[]; sel: string | null; setSel: (s: string | null) => void; wf: CreatorProject["workflow"]; run: RunLike; gates: { node: string; title: string; state: string }[]; nav: Nav }) {
+  const scene = scenes.find(s => s.id === sel);
+  const frame = scene ? frames.find(f => String(f.meta?.scene ?? "") === String(scene.id) || String(f.meta?.scene ?? "") === String(scene.order)) : undefined;
+  const meta: any = wf.meta ?? {};
+  return (
+    <aside className="inspector" aria-label="Properties" data-testid="inspector">
+      <div className="row"><h3 style={{ margin: 0 }} className="grow">{scene ? `Scene ${scene.order + 1}` : "Project"}</h3>{scene && <button className="ghost" onClick={() => setSel(null)}>Back to project</button>}</div>
+      {scene ? <>
+        {frame ? <AssetView asset={frame} label="storyboard frame" /> : <div className="muted" style={{ margin: "8px 0" }}>No storyboard frame yet. It appears after the Look step.</div>}
+        <div className="lbl" style={{ marginTop: 10 }}>Narration</div><p style={{ marginTop: 4 }}>{scene.narration}</p>
+        <div className="lbl">Length</div><p style={{ marginTop: 4 }} className="mono">{scene.targetFrames} frames</p>
+        <div className="muted">Editing scenes arrives with the production editor. For now, change the script in Node Studio.</div>
+      </> : <>
+        <table className="t"><tbody>
+          <tr><td className="muted">Style</td><td>{meta.styleId}</td></tr><tr><td className="muted">Length</td><td>{meta.durationSeconds}s</td></tr>
+          <tr><td className="muted">Language</td><td>{meta.language}</td></tr><tr><td className="muted">Graph revision</td><td>{wf.revision}</td></tr>
+          {run && <tr><td className="muted">Run</td><td className="mono">{run.id}</td></tr>}
+        </tbody></table>
+        <h4 className="lbl" style={{ marginTop: 14 }}>Approval steps</h4>
+        <ul className="gatelist">{gates.map(g => <li key={g.node}><span className="grow">{g.title}</span><Badge status={g.state === "needs review" ? "waiting_approval" : g.state === "approved" ? "succeeded" : "queued"}>{g.state}</Badge></li>)}</ul>
+        <h4 className="lbl" style={{ marginTop: 14 }}>Scenes</h4>
+        {scenes.length === 0 ? <div className="muted">Scenes appear once the script step has run.</div> : <ul className="scenelist">{scenes.map(s => <li key={s.id}><button className="ghost" onClick={() => setSel(s.id)}><b>{s.order + 1}</b> {String(s.narration).slice(0, 60)}{String(s.narration).length > 60 ? "…" : ""}</button></li>)}</ul>}
+        <button style={{ marginTop: 14 }} onClick={() => nav("studio", wf.id)}>Edit graph in Node Studio</button>
+      </>}
+    </aside>
+  );
+}
+type RunLike = { id: string } | null;
 
 function ReviewCard({ gate, title, runId, revision, upstream, extraUpstream, artifactHash, disabled, onDecide }: { gate: string; title: string; runId: string; revision: number; upstream?: string; extraUpstream?: string; artifactHash: string; disabled: boolean; onDecide: (d: "approve" | "reject") => void }) {
   const [d, setD] = useState<NodeDetail | null>(null); const [qa, setQa] = useState<NodeDetail | null>(null);

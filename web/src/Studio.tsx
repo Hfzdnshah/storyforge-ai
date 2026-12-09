@@ -166,8 +166,8 @@ function StudioInner({ workflowId, nav }: { workflowId?: string; nav: Nav }) {
   };
   const addNode = (def: NodeType, at?: { x: number; y: number }) => {
     pushHist(); const taken = new Set(nodesRef.current.map(n => n.id)); const id = uniqueId(def.type.split(".").pop()!, taken);
-    const pos = at ?? (() => { // first free slot on a grid around the viewport centre, so new nodes never land on top of existing ones
-      const b = rf.screenToFlowPosition({ x: window.innerWidth / 2 - 330, y: window.innerHeight / 4 }); const cur = nodesRef.current;
+    const pos = at ?? (() => { // first free slot on a grid from the top-left of the visible canvas, so new nodes never land on top of existing ones
+      const b = rf.screenToFlowPosition((() => { const r = document.querySelector(".studio .canvas")?.getBoundingClientRect(); return r ? { x: r.left + 24, y: r.top + 30 } : { x: window.innerWidth / 2 - 330, y: window.innerHeight / 4 }; })()); const cur = nodesRef.current;
       for (let r = 0; r < 12; r++) for (let c = 0; c < 4; c++) { const x = b.x + c * 270, y = b.y + r * 180; if (!cur.some(n => Math.abs(n.position.x - x) < 260 && Math.abs(n.position.y - y) < 170)) return { x, y }; }
       return b;
     })();
