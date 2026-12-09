@@ -28,8 +28,12 @@ Environment actually used: Linux cloud container (4 vCPU, 15 GB RAM, Node 22.23,
 - **Voice**: `voice.import|tts_local|align_captions|mix` + espeak-ng/piper adapters (doctor: not-installed here; tests use a fake engine). Captions with voice are labelled `measured-*` but spread by word count over the speech window, not per-word aligned. No fixture/template uses voice yet.
 - **Docs/scripts**: README.md and `scripts/windows/*.ps1` written; PowerShell scripts NEVER parsed or run (no pwsh here).
 
+### Session 3 (orchestrator-verified)
+- Baseline: `npm ci`; tsc clean; vitest 172 passed / 4 skipped.
+- **Full-size SF02/SF03/SF04 renders** (m1 fixture with `styleId` swapped; 30 s, 5 scenes): each ffprobe = h264 yuv420p 1080x1920 30fps, 900 frames, AAC 44.1k stereo, 30.000 s; `ffmpeg -xerror -f null -` decode 0 errors; QA 10/10 pass. Wall time cold: SF02 47 s, SF03 40 s, SF04 24 s. Contact sheets eyeballed: scene motifs and captions render coherently, no visible glitches at the 10 sampled frames. NOT verified: every frame visually; a full-scale Creator run.
+
 ## Remaining work
-1. Run live ComfyUI + Zernio read-only checks on the owner machine (`scripts/windows/live-checks.ps1`, unverified). 2. Real TTS engine install + per-word caption alignment; add voice to a fixture and Creator template. 3. Full-size renders of SF02-04 and a full-scale Creator run; mid-render cancel E2E. 4. UI gaps: node collapse/groups/annotations/library, `web:dev`, run-to-selection with unrelated invalid nodes. 5. Parse/run PowerShell scripts on Windows.
+1. Run live ComfyUI + Zernio read-only checks on the owner machine (`scripts/windows/live-checks.ps1`, unverified). 2. Real TTS engine install + per-word caption alignment; add voice to a fixture and Creator template. 3. Full-scale Creator run; mid-render cancel E2E. 4. UI gaps: node collapse/groups/annotations/library, `web:dev`, run-to-selection with unrelated invalid nodes. 5. Parse/run PowerShell scripts on Windows.
 
 ## Known issues / honest limits
 - Audio is a procedural ambient bed only. **No voice yet** (no TTS in this environment; M3 adapter pending). Captions are timed by word-count estimate, labelled `estimated-from-word-count` in manifest.
