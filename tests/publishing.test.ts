@@ -305,7 +305,7 @@ describe("zernio v2 adapter over a fake HTTP server", () => {
   it("body: UTC scheduledFor, no timezone/_id fields; due-now uses publishNow; dry-run does no network", async () => {
     const { j, auth: au } = await auth("youtube"); const z = new ZernioV2Provider({ env: { ZERNIO_API_KEY: SECRET }, fetchImpl: (async () => { throw new Error("net"); }) as any });
     const dry = await z.scheduleOrPublish(pubReq(j, au)); expect(dry.dryRun).toBe(true); const b: any = (dry.requestPreview as any).body;
-    expect(b.scheduledFor).toBe(j.scheduledAtUTC); expect(b).not.toHaveProperty("timezone"); expect(b).not.toHaveProperty("publishNow"); expect(b.platforms[0].platformSpecificData).toMatchObject({ title: expect.any(String) });
+    expect(b.scheduledFor).toBe(j.scheduledAtUTC); expect(b).not.toHaveProperty("timezone"); expect(b).not.toHaveProperty("publishNow"); expect(b.platforms[0].platformOptions).toMatchObject({ title: expect.any(String) }); expect(b.platforms[0]).not.toHaveProperty("platformSpecificData"); expect(b).not.toHaveProperty("tiktokSettings");
     expect(z.buildPostBody({ ...pubReq(j, au), scheduledAtUTC: null })).toMatchObject({ publishNow: true });
   });
   it("accounts: tolerant of missing isActive/displayName; health from status/canPost/needsReconnect", async () => {
@@ -316,16 +316,22 @@ describe("zernio v2 adapter over a fake HTTP server", () => {
     expect(by.a3).toMatchObject({ active: true, canPost: false, issues: ["token expired"] });
     expect(by.a4).toMatchObject({ active: false, canPost: false, needsReconnect: true });
   });
-  it("draft: tiktok uses tiktokSettings.draft; youtube = private, no isDraft; instagram refused (unverified)", async () => {
+  it("draft: tiktok = top-level isDraft; youtube = private, no isDraft; instagram refused (unverified)", async () => {
     const z = new ZernioV2Provider({ env: { ZERNIO_API_KEY: SECRET } });
     for (const pf of ["tiktok", "youtube"] as const) {
       const { j, auth: au } = await auth(pf); const b: any = z.buildPostBody({ ...pubReq(j, au), metadata: md(pf, "draft"), scheduledAtUTC: null });
-      expect(b).not.toHaveProperty("isDraft"); expect(b).not.toHaveProperty("publishNow"); expect(b).not.toHaveProperty("scheduledFor");
-      if (pf === "tiktok") expect(b.tiktokSettings.draft).toBe(true); else expect(b.platforms[0].platformSpecificData.visibility).toBe("private");
+      expect(b).not.toHaveProperty("publishNow"); expect(b).not.toHaveProperty("scheduledFor");
+      if (pf === "tiktok") expect(b.isDraft).toBe(true); else { expect(b).not.toHaveProperty("isDraft"); expect(b.platforms[0].platformOptions.visibility).toBe("private"); }
     }
     const { j, auth: au } = await auth("instagram");
     expect(() => z.buildPostBody({ ...pubReq(j, au), metadata: md("instagram", "draft"), scheduledAtUTC: null })).toThrow(/not verified for instagram/);
     expect((z.buildPostBody({ ...pubReq(j, au), metadata: md("instagram", "private"), scheduledAtUTC: null }) as any).publishNow).toBe(true);
+  });
+  it("tiktok body is the live-validated v2 shape: camelCase platformOptions incl. videoMadeWithAi", async () => {
+    const z = new ZernioV2Provider({ env: { ZERNIO_API_KEY: SECRET } }); const { j, auth: au } = await auth("tiktok");
+    const b: any = z.buildPostBody({ ...pubReq(j, au), metadata: md("tiktok", "private"), scheduledAtUTC: "2027-03-02T01:00:00.000Z" });
+    expect(b.platforms[0].platformOptions).toMatchObject({ privacyLevel: "SELF_ONLY", contentPreviewConfirmed: true, expressConsentGiven: true, videoMadeWithAi: true });
+    expect(Object.keys(b.platforms[0].platformOptions).filter(k => k.includes("_"))).toEqual([]); expect(b.scheduledFor).toBe("2027-03-02T01:00:00.000Z");
   });
   it("live gates: no consent -> refused before any request", async () => {
     const { j, auth: au } = await auth(); const { p, log } = mk(() => J({}));
@@ -361,7 +367,13 @@ describe("zernio v2 adapter over a fake HTTP server", () => {
     const { j, auth: au } = await auth(); let c = 0;
     const { p, log } = mk((u, init) => u.endsWith("/media/uploads") ? J({ id: "up1", uploadUrl: "https://storage.example/put?sig=1" }, 201) : init.method === "PUT" ? new Response("", { status: 200 }) : ++c < 2 ? J({ error: { code: "not_found", type: "not_found", message: "nf" } }, 404) : J({ id: "up1", url: "https://media.zernio.com/v2/x.mp4" }));
     expect(await p.uploadMedia({ filePath: file, filename: "x.mp4", mime: "video/mp4", sha256: j.assetHash, auth: au })).toEqual({ publicUrl: "https://media.zernio.com/v2/x.mp4" });
-    const put = log.find(l => l.init.method === "PUT")!; expect(put.init.headers.Authorization).toBeUndefined(); expect(log.filter(l => l.url.includes("/completion"))).toHaveLength(2);
+    const put = log.find(l => l.init.method === "PUT")!; expect(put.init.headers.Authorization).toBeUndefined(); expect(log.filter(l => l.url.endsWith("/complete"))).toHaveLength(2);
+    // live-verified: wrong route (endpoint_not_found) is not "file not in storage yet" and must not be retried
+    const { p: p2, log: log2 } = mk((u, init) => u.endsWith("/media/uploads") ? J({ id: "up1", uploadUrl: "https://storage.example/put?sig=1" }, 201) : init.method === "PUT" ? new Response("", { status: 200 }) : J({ error: { code: "endpoint_not_found", type: "not_found", message: "No such operation" } }, 404));
+    await expect(p2.uploadMedia({ filePath: file, filename: "x.mp4", mime: "video/mp4", sha256: j.assetHash, auth: au })).rejects.toMatchObject({ kind: "not_found" }); expect(log2.filter(l => l.url.endsWith("/complete"))).toHaveLength(1);
+    // live-verified: v2 requires Idempotency-Key on upload create (and we send it on completion), stable per file hash
+    const create = log.find(l => l.url.endsWith("/media/uploads"))!; expect(create.init.headers["Idempotency-Key"]).toBe(`upload-${j.assetHash}`);
+    for (const c of log.filter(l => l.url.endsWith("/complete"))) expect(c.init.headers["Idempotency-Key"]).toBe(`upload-${j.assetHash}-complete`);
   });
   it("reconcile paginates by cursor; retry posts to /retries; cancel deletes", async () => {
     const { j, auth: au } = await auth("instagram"); const sa = j.scheduledAtUTC;

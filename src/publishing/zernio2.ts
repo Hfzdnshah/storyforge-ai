@@ -1,7 +1,7 @@
 // Zernio API v2 adapter (https://api.zernio.com/v2). Same safety model as v1: dry-run by default, writes need liveWrites + valid consent, token only from env ZERNIO_API_KEY.
 // v2 facts verified from docs.zernio.com (2026-12-09): ids are `id`, lists are {data, pagination:{nextCursor}}, errors are {error:{code,type,message,retryable,requestId}},
 // POST /posts takes Idempotency-Key and answers 201 (scheduled) or 202 (due now; publish job = job_post_{id} polled at GET /jobs/{jobId}), duplicate content = 409 duplicate_content (+details.existingPostId),
-// media = POST /media/uploads -> PUT uploadUrl -> complete (404 until the file reached storage). NOT verifiable from docs: exact complete path, isDraft for non-TikTok, account-health route; see docs/spec/PUBLISHING.md.
+// media = POST /media/uploads -> PUT uploadUrl -> complete (404 until the file reached storage). Live-verified 2026-12-09: complete = POST /media/uploads/{id}/complete (needs Idempotency-Key, as does create). NOT verifiable from docs: isDraft for non-TikTok, account-health route; see docs/spec/PUBLISHING.md.
 import fs from "node:fs";
 import { ProviderError, PLATFORMS, type AccountInfo, type PublishRequest, type PublishResult, type RemoteStatus, type ReconcileQuery, type UploadRequest, type UploadResult, type WriteAuth } from "./provider.js";
 import { ZernioProvider, type Http, type ZernioConfig } from "./zernio.js";
@@ -51,25 +51,34 @@ export class ZernioV2Provider extends ZernioProvider {
 
   override async uploadMedia(req: UploadRequest): Promise<UploadResult> {
     this.requireWrite(req.auth, "uploadMedia");
-    const c = await this.http("POST", "/media/uploads", { body: { filename: req.filename, contentType: req.mime }, idempotent: true }); if (c.status >= 400) this.fail(c, "media upload");
+    const idem = `upload-${req.sha256}`; // live-verified: v2 rejects POST /media/uploads without Idempotency-Key; hash-derived so retries reuse the same upload
+    const c = await this.http("POST", "/media/uploads", { body: { filename: req.filename, contentType: req.mime }, headers: { "Idempotency-Key": idem }, idempotent: true }); if (c.status >= 400) this.fail(c, "media upload");
     const u = this.data(c.body); if (!u?.uploadUrl || !u?.id) throw new ProviderError("permanent", "media upload response missing id/uploadUrl");
     const put = await this.http("PUT", u.uploadUrl, { rawBody: fs.readFileSync(req.filePath), headers: { "Content-Type": req.mime }, idempotent: true, absolute: true, noAuth: true }); // never send the API key to the storage host
     if (put.status >= 400) throw new ProviderError(put.status === 403 ? "transient" : "permanent_media", `media PUT failed with HTTP ${put.status}`, { httpStatus: put.status });
     for (let i = 0; i < 5; i++) { // 404 = file not in storage yet
-      const d = await this.http("POST", `/media/uploads/${encodeURIComponent(u.id)}/completion`, { idempotent: true });
-      if (d.status === 404 && i < 4) { await this.sleep(500 * 2 ** i); continue; }
+      const d = await this.http("POST", `/media/uploads/${encodeURIComponent(u.id)}/complete`, { headers: { "Idempotency-Key": `${idem}-complete` }, idempotent: true });
+      if (d.status === 404 && d.body?.error?.code !== "endpoint_not_found" && i < 4) { await this.sleep(500 * 2 ** i); continue; }
       if (d.status >= 400) this.fail(d, "media upload completion");
       const url = this.data(d.body)?.url ?? u.url; if (!url) throw new ProviderError("permanent", "media completion returned no url"); return { publicUrl: url };
     }
     throw new ProviderError("transient", "media upload not visible in storage after retries");
   }
 
+  /** v2 body, live-validated against POST /v2/posts/validations (2026-12-09): platform settings live in platforms[].platformOptions (camelCase), no tiktokSettings/platformSpecificData,
+   *  scheduledFor is an absolute UTC instant, isDraft is top-level. Draft: TikTok = isDraft; YouTube = private upload; Instagram refused (delivery semantics unverified). */
   override buildPostBody(r: Pick<PublishRequest, "accountId" | "platform" | "mediaUrl" | "metadata" | "scheduledAtUTC" | "timezone">) {
-    const b: any = super.buildPostBody({ ...r, scheduledAtUTC: null }); // v1 mapping for content/media/platform settings
-    // Draft: only TikTok (tiktokSettings.draft) is documented. YouTube drafts are private uploads (visibility already mapped). isDraft for other platforms is unverified, so refuse rather than guess.
-    if (r.metadata.visibility === "draft") { if (r.platform === "instagram") throw new ProviderError("permanent", "draft is not verified for instagram on Zernio v2; choose scheduled/private instead"); delete b.isDraft; }
-    delete b.publishNow; delete b.timezone; delete b.scheduledFor; // v2: scheduledFor is an absolute UTC instant; no timezone field
-    if (r.metadata.visibility !== "draft") { if (r.scheduledAtUTC) b.scheduledFor = new Date(r.scheduledAtUTC).toISOString(); else b.publishNow = true; }
+    const m = r.metadata; const draft = m.visibility === "draft"; const o: any = {};
+    if (draft && r.platform === "instagram") throw new ProviderError("permanent", "draft is not verified for instagram on Zernio v2; choose scheduled/private instead");
+    if (r.platform === "tiktok") {
+      const priv = m.visibility === "public" ? "PUBLIC_TO_EVERYONE" : m.visibility === "friends" ? "MUTUAL_FOLLOW_FRIENDS" : m.visibility === "followers" ? "FOLLOWER_OF_CREATOR" : "SELF_ONLY";
+      Object.assign(o, { privacyLevel: priv, allowComment: m.interactions.comment, allowDuet: m.interactions.duet, allowStitch: m.interactions.stitch, contentPreviewConfirmed: true, expressConsentGiven: true, videoMadeWithAi: m.disclosure.aiGenerated === true, ...(m.disclosure.paidPromotion ? { commercialContentType: "brand_content" } : {}) });
+    } else if (r.platform === "youtube") {
+      Object.assign(o, { title: m.title, visibility: m.visibility === "unlisted" ? "unlisted" : m.visibility === "public" ? "public" : "private", madeForKids: m.madeForKids ?? false, containsSyntheticMedia: m.disclosure.aiGenerated, ...(m.categoryId ? { categoryId: m.categoryId } : {}) });
+    } else if (r.platform === "instagram") Object.assign(o, { shareToFeed: m.shareToFeed ?? true });
+    const b: any = { content: r.platform === "youtube" ? (m.description ?? m.caption) : m.caption, mediaItems: [{ type: "video", url: r.mediaUrl }], platforms: [{ platform: r.platform, accountId: r.accountId, platformOptions: o }] };
+    if (draft) { if (r.platform === "tiktok") b.isDraft = true; }
+    else if (r.scheduledAtUTC) b.scheduledFor = new Date(r.scheduledAtUTC).toISOString(); else b.publishNow = true;
     return b;
   }
   private async waitJob(id: string): Promise<{ status: string; error?: string } | null> {
