@@ -308,6 +308,25 @@ describe("zernio v2 adapter over a fake HTTP server", () => {
     expect(b.scheduledFor).toBe(j.scheduledAtUTC); expect(b).not.toHaveProperty("timezone"); expect(b).not.toHaveProperty("publishNow"); expect(b.platforms[0].platformSpecificData).toMatchObject({ title: expect.any(String) });
     expect(z.buildPostBody({ ...pubReq(j, au), scheduledAtUTC: null })).toMatchObject({ publishNow: true });
   });
+  it("accounts: tolerant of missing isActive/displayName; health from status/canPost/needsReconnect", async () => {
+    const { p } = mk(() => J({ data: [{ id: "a1", platform: "tiktok", username: "x" }, { id: "a2", platform: "youtube", username: "y", status: "disconnected" }, { id: "a3", platform: "instagram", username: "i", canPost: false, issues: ["token expired"] }, { id: "a4", platform: "tiktok", username: "t", needsReconnect: true }], pagination: { nextCursor: null } }));
+    const a = await p.listAccounts(); const by = Object.fromEntries(a.map(x => [x.id, x]));
+    expect(by.a1).toMatchObject({ active: true, canPost: true, needsReconnect: false }); expect(by.a1.displayName).toBeUndefined();
+    expect(by.a2).toMatchObject({ active: false, canPost: false, needsReconnect: true });
+    expect(by.a3).toMatchObject({ active: true, canPost: false, issues: ["token expired"] });
+    expect(by.a4).toMatchObject({ active: false, canPost: false, needsReconnect: true });
+  });
+  it("draft: tiktok uses tiktokSettings.draft; youtube = private, no isDraft; instagram refused (unverified)", async () => {
+    const z = new ZernioV2Provider({ env: { ZERNIO_API_KEY: SECRET } });
+    for (const pf of ["tiktok", "youtube"] as const) {
+      const { j, auth: au } = await auth(pf); const b: any = z.buildPostBody({ ...pubReq(j, au), metadata: md(pf, "draft"), scheduledAtUTC: null });
+      expect(b).not.toHaveProperty("isDraft"); expect(b).not.toHaveProperty("publishNow"); expect(b).not.toHaveProperty("scheduledFor");
+      if (pf === "tiktok") expect(b.tiktokSettings.draft).toBe(true); else expect(b.platforms[0].platformSpecificData.visibility).toBe("private");
+    }
+    const { j, auth: au } = await auth("instagram");
+    expect(() => z.buildPostBody({ ...pubReq(j, au), metadata: md("instagram", "draft"), scheduledAtUTC: null })).toThrow(/not verified for instagram/);
+    expect((z.buildPostBody({ ...pubReq(j, au), metadata: md("instagram", "private"), scheduledAtUTC: null }) as any).publishNow).toBe(true);
+  });
   it("live gates: no consent -> refused before any request", async () => {
     const { j, auth: au } = await auth(); const { p, log } = mk(() => J({}));
     await expect(p.scheduleOrPublish({ ...pubReq(j, au), auth: { ...au, consent: { ...au.consent, revokedAt: 1 } } })).rejects.toMatchObject({ kind: "unauthorized_write" }); expect(log).toHaveLength(0);

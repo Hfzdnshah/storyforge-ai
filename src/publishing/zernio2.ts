@@ -7,6 +7,7 @@ import { ProviderError, PLATFORMS, type AccountInfo, type PublishRequest, type P
 import { ZernioProvider, type Http, type ZernioConfig } from "./zernio.js";
 
 export const ZERNIO_V2_BASE = "https://api.zernio.com/v2";
+const BAD_STATUS = /^(error|disconnected|expired|inactive|revoked|invalid|reauth|needs_reconnect)/i;
 const QUOTA = /quota|usage_billing|payment|billing|plan_limit|upgrade|insufficient/i;
 
 export class ZernioV2Provider extends ZernioProvider {
@@ -40,8 +41,11 @@ export class ZernioV2Provider extends ZernioProvider {
     }
     const now = new Date(this.cfg.now?.() ?? Date.now()).toISOString();
     return out.filter(x => (PLATFORMS as readonly string[]).includes(x.platform)).map((x: any): AccountInfo => {
-      const active = x.isActive !== false && x.status !== "error" && x.needsReconnect !== true;
-      return { id: x.id, platform: x.platform, username: x.username ?? "", displayName: x.displayName, active, canPost: x.canPost !== false && active, needsReconnect: x.needsReconnect === true || x.isActive === false || x.status === "error", issues: (x.issues ?? []).map((s: string) => this.scrub(String(s))), lastCheckedAt: now };
+      // v2 per-account fields are undocumented: isActive/displayName are optional, health derives from status/canPost/needsReconnect (documented v1 health fields).
+      const badStatus = typeof x.status === "string" && BAD_STATUS.test(x.status);
+      const needsReconnect = x.needsReconnect === true || x.isActive === false || badStatus;
+      const active = !needsReconnect;
+      return { id: x.id, platform: x.platform, username: x.username ?? "", displayName: x.displayName, active, canPost: x.canPost !== false && active, needsReconnect, issues: (x.issues ?? []).map((s: string) => this.scrub(String(s))), lastCheckedAt: now };
     });
   }
 
@@ -62,6 +66,8 @@ export class ZernioV2Provider extends ZernioProvider {
 
   override buildPostBody(r: Pick<PublishRequest, "accountId" | "platform" | "mediaUrl" | "metadata" | "scheduledAtUTC" | "timezone">) {
     const b: any = super.buildPostBody({ ...r, scheduledAtUTC: null }); // v1 mapping for content/media/platform settings
+    // Draft: only TikTok (tiktokSettings.draft) is documented. YouTube drafts are private uploads (visibility already mapped). isDraft for other platforms is unverified, so refuse rather than guess.
+    if (r.metadata.visibility === "draft") { if (r.platform === "instagram") throw new ProviderError("permanent", "draft is not verified for instagram on Zernio v2; choose scheduled/private instead"); delete b.isDraft; }
     delete b.publishNow; delete b.timezone; delete b.scheduledFor; // v2: scheduledFor is an absolute UTC instant; no timezone field
     if (r.metadata.visibility !== "draft") { if (r.scheduledAtUTC) b.scheduledFor = new Date(r.scheduledAtUTC).toISOString(); else b.publishNow = true; }
     return b;
