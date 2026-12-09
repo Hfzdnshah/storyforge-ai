@@ -95,11 +95,30 @@ describe("creator API", () => {
   });
 });
 
+import { fitScriptToSeconds } from "../src/creator/template.js";
 import { narrationFit } from "../web/src/narration.js";
 describe("narration overrun estimate", () => {
   it("flags narration longer than its scene and suggests a length that fits", () => {
     const t = "word ".repeat(30).trim(); // 30 words @150wpm = 12s + pad
     const f = narrationFit(t, 3, 150); expect(f.over).toBe(true); expect(f.needSec).toBeCloseTo(12.3, 1); expect(f.suggestSec).toBeGreaterThanOrEqual(f.needSec); expect(narrationFit(t, f.suggestSec, 150).over).toBe(false);
     expect(narrationFit("Here is why it matters.", 3, 150).over).toBe(false); expect(narrationFit("  ", 3, 150).over).toBe(false);
+  });
+});
+
+describe("recorded voice import (template)", () => {
+  it("uses voice.import, aligns only the final branch, and requires a file", () => {
+    const wf = compileCreatorWorkflow({ ...brief, voice: { engine: "import", file: "voice/rec_ab12.wav" } }); expect(validateWorkflow(wf).issues.filter(i => i.level === "error")).toEqual([]);
+    expect(wf.meta.voice).toBe("import"); for (const n of ["preview_voice", "final_voice"]) expect(wf.nodes.find(x => x.id === n)).toMatchObject({ type: "voice.import", params: { file: "voice/rec_ab12.wav" } });
+    expect(wf.nodes.some(n => n.id === "preview_align")).toBe(false); expect(edgesTo(wf, "preview_render", "timeline")).toEqual(["opening"]); expect(edgesTo(wf, "final_render", "timeline")).toEqual(["final_align"]);
+    expect(edgesTo(wf, "final_align", "voice")).toEqual(["final_voice"]); expect(edgesTo(wf, "final_voice", "timeline")).toEqual([]);
+    expect(edgesTo(wf, "final_render", "gate")).toEqual(["approve_look", "approve_preview", "approve_script"]);
+    expect(() => compileCreatorWorkflow({ ...brief, voice: { engine: "import" } })).toThrow(/file/); expect(() => compileCreatorWorkflow({ ...brief, voice: { engine: "import", file: "../../etc/passwd" } })).toThrow();
+  });
+});
+
+describe("recording length fit", () => {
+  it("stretches scenes to the recording length, exact frame sum, min 0.5 s each", () => {
+    const sc = heuristicScript({ ...brief, durationSeconds: 15 }); const f = fitScriptToSeconds(sc, 8.88 + 0.5); expect(f.totalFrames).toBe(Math.round(9.38 * 30)); expect(f.scenes.reduce((a, s) => a + s.targetFrames, 0)).toBe(f.totalFrames); expect(f.scenes.every(s => s.targetFrames >= 15)).toBe(true);
+    const wf = compileCreatorWorkflow({ ...brief, voice: { engine: "import", file: "voice/rec_ab12.wav", durationSec: 8.88 } }); expect((wf.nodes.find(n => n.id === "script")!.params as any).script.totalFrames).toBe(281); expect(validateWorkflow(wf).ok).toBe(true);
   });
 });

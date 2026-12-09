@@ -63,6 +63,10 @@ export const api = {
   cancel: (id: string) => post<{ status: string }>(`/api/runs/${id}/cancel`),
   approve: (runId: string, b: { nodeId: string; artifactHash: string; decision: "approve" | "reject"; actor: string }) => post<{ continuedRunId?: string }>(`/api/runs/${runId}/approve`, b),
   nodeDetail: (runId: string, nodeId: string) => get<NodeDetail>(`/api/runs/${runId}/nodes/${nodeId}`),
+  uploadVoice: async (file: File): Promise<{ file: string; durationSec: number }> => {
+    const res = await fetch(`/api/voice/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
+    const data: any = await res.json().catch(() => ({})); if (!res.ok) throw new ApiError(res.status, data?.code ?? "ERROR", data?.message ?? `HTTP ${res.status}`, data); return data;
+  },
   createCreator: (body: unknown) => post<{ projectId: string; workflowId: string; revision: number; heuristic: boolean; nodeCount: number }>("/api/creator/projects", body),
   editScenes: (projectId: string, expectedRevision: number, ops: SceneOp[]) => post<{ revision: number; workflow: Workflow }>(`/api/creator/projects/${projectId}/scenes`, { expectedRevision, ops }),
   providers: () => get<{ providers: ProviderStatus[]; settings: EngineSettings }>("/api/providers"),

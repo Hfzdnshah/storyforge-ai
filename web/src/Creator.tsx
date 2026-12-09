@@ -20,7 +20,7 @@ const short = (h?: string) => (h ? h.slice(0, 12) : "");
 export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
   const [styles, setStyles] = useState<StyleInfo[]>([]);
   const [projects, setProjects] = useState<WorkflowSummary[]>([]);
-  const [form, setForm] = useState({ title: "", idea: "", language: "en", durationSeconds: 15, styleId: "SF01", draft: false, scriptEngine: "offline", visuals: "procedural", voice: "none", model: "", character: "" });
+  const [form, setForm] = useState({ title: "", idea: "", language: "en", durationSeconds: 15, styleId: "SF01", draft: false, scriptEngine: "offline", visuals: "procedural", voice: "none", rec: null as null | { file: string; durationSec: number; name: string }, model: "", character: "" });
   const [engines, setEngines] = useState<ProviderStatus[]>([]);
   const [creating, setCreating] = useState(false);
   const { fail } = useNotify();
@@ -38,11 +38,11 @@ export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
     try {
       const options = form.draft ? { finalScale: 0.25, previewScale: 0.25, openingSeconds: 2 } : undefined;
       const ai = form.visuals === "comfyui";
-      const r = await api.createCreator({ brief: { title: form.title, idea: form.idea, language: form.language, durationSeconds: form.durationSeconds, styleId: form.styleId, ...(form.voice === "espeak-ng" ? { voice: { engine: "espeak-ng" } } : {}), ...(ai ? { visuals: { engine: "comfyui", model: form.model, ...(form.character.trim() ? { characterPrompt: form.character.trim() } : {}) } } : {}) }, ...(form.scriptEngine === "ollama" ? { scriptEngine: "ollama" } : {}), ...(options ? { options } : {}) });
+      const r = await api.createCreator({ brief: { title: form.title, idea: form.idea, language: form.language, durationSeconds: form.durationSeconds, styleId: form.styleId, ...(form.voice === "espeak-ng" ? { voice: { engine: "espeak-ng" } } : form.voice === "import" && form.rec ? { voice: { engine: "import", file: form.rec.file, durationSec: form.rec.durationSec } } : {}), ...(ai ? { visuals: { engine: "comfyui", model: form.model, ...(form.character.trim() ? { characterPrompt: form.character.trim() } : {}) } } : {}) }, ...(form.scriptEngine === "ollama" ? { scriptEngine: "ollama" } : {}), ...(options ? { options } : {}) });
       nav("creator", r.projectId);
     } catch (e) { fail(e, "create-project"); } finally { setCreating(false); }
   };
-  const valid = form.title.trim().length > 0 && form.idea.trim().length > 0 && (form.visuals !== "comfyui" || !!form.model);
+  const valid = form.title.trim().length > 0 && form.idea.trim().length > 0 && (form.visuals !== "comfyui" || !!form.model) && (form.voice !== "import" || !!form.rec);
 
   return (
     <div className="creator" style={{ "--l": `${leftW}px`, "--r": projectId ? `${rightW}px` : "0px" } as React.CSSProperties}>
@@ -57,7 +57,11 @@ export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
         <label className="field"><span>Style</span><select aria-label="Style" value={form.styleId} onChange={e => setForm({ ...form, styleId: e.target.value })}>{styles.map(s => <option key={s.id} value={s.id}>{s.id} · {s.name}</option>)}</select></label>
         {styles.find(s => s.id === form.styleId)?.description && <div className="muted" style={{ marginBottom: 10 }}>{styles.find(s => s.id === form.styleId)!.description}</div>}
         <label className="field"><span>Script</span><select aria-label="Script engine" value={form.scriptEngine} onChange={e => setForm({ ...form, scriptEngine: e.target.value })}><option value="offline">Offline draft (instant)</option><option value="ollama" disabled={ollama?.state !== "ready"}>Local AI with Ollama (free){ollama?.state !== "ready" ? ": not ready" : ""}</option></select></label>
-        <label className="field"><span>Voice-over</span><select aria-label="Voice-over" value={form.voice} onChange={e => setForm({ ...form, voice: e.target.value })}><option value="none">None (ambient music bed only)</option><option value="espeak-ng" disabled={!espeakReady}>Local voice with eSpeak NG (free){!espeakReady ? ": not installed" : ""}</option></select></label>
+        <label className="field"><span>Voice-over</span><select aria-label="Voice-over" value={form.voice} onChange={e => setForm({ ...form, voice: e.target.value })}><option value="none">None (ambient music bed only)</option><option value="espeak-ng" disabled={!espeakReady}>Local voice with eSpeak NG (free){!espeakReady ? ": not installed" : ""}</option><option value="import">My own recording (upload a file)</option></select></label>
+        {form.voice === "import" && <div className="field" data-testid="voice-upload">
+          <label><span>Recording (wav, mp3, m4a, flac, ogg)</span><input type="file" aria-label="Voice recording" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.opus,.aac" onChange={async e => { const f = e.target.files?.[0]; if (!f) return; try { const r = await api.uploadVoice(f); setForm(x => ({ ...x, rec: { ...r, name: f.name } })); } catch (err) { setForm(x => ({ ...x, rec: null })); fail(err, "voice-upload"); } }} /></label>
+          {form.rec && <div className="muted" data-testid="voice-length">{form.rec.name}: {form.rec.durationSec.toFixed(1)}s. The video will be {(form.rec.durationSec + 0.5).toFixed(1)}s long so it matches your recording; scene lengths are shared by word count and you can trim them after.</div>}
+          <div className="muted">Loudness is normalised. Captions are timed to when you actually speak (spread by word count, not per word).</div></div>}
         <label className="field"><span>Visuals</span><select aria-label="Visuals" value={form.visuals} onChange={e => setForm({ ...form, visuals: e.target.value })}><option value="procedural">Built-in look (fast, any computer)</option><option value="comfyui" disabled={comfy?.state !== "ready"}>AI images with ComfyUI (free, needs GPU){comfy?.state !== "ready" ? ": not ready" : ""}</option></select></label>
         {form.visuals === "comfyui" && <>
           <label className="field"><span>Image model</span><select aria-label="Image model" value={form.model} onChange={e => setForm({ ...form, model: e.target.value })}>{(comfy?.models ?? []).map(m => <option key={m} value={m}>{m}</option>)}</select></label>

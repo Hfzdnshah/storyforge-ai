@@ -79,3 +79,16 @@ describe("CLI", () => {
     const r = await sf(["workflow", "run", "--file", f], {}); expect(JSON.parse(r.stdout).status).toBe("succeeded"); expect(probes().length).toBeGreaterThan(0);
   });
 });
+
+describe("recorded voice upload", () => {
+  const mkWav = (sec: number, f: string) => new Promise<void>((res, rej) => { const p = spawn("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", `sine=f=300:d=${sec}`, f]); p.on("close", c => c === 0 ? res() : rej(new Error("ffmpeg"))); });
+  const up = (body: Buffer, name: string) => S!.app.inject({ method: "POST", url: `/api/voice/upload?name=${name}`, payload: body, headers: { "content-type": "application/octet-stream" } });
+  it("stores a valid recording under <data>/voice and reports its duration; rejects junk and deletes it", async () => {
+    S = await createServer({ dataRoot: root }); const f = path.join(root, "t.wav"); await mkWav(2, f);
+    const ok = await up(fs.readFileSync(f), "me.wav"); expect(ok.statusCode).toBe(201); const b = ok.json(); expect(b.file).toMatch(/^voice\/rec_[0-9a-f]{16}\.wav$/); expect(b.durationSec).toBeGreaterThan(1.9); expect(fs.existsSync(path.join(root, b.file))).toBe(true);
+    const bad = await up(Buffer.from("not audio at all, definitely not a wav file ".repeat(10)), "x.wav"); expect(bad.statusCode).toBe(422);
+    expect(fs.readdirSync(path.join(root, "voice"))).toEqual([path.basename(b.file)]);
+    expect((await up(fs.readFileSync(f), "x.exe")).statusCode).toBe(400);
+    const wf = await json("POST", "/api/creator/projects", { brief: { title: "T", idea: "An idea about cats.", durationSeconds: 15, styleId: "SF01", voice: { engine: "import", file: b.file } } }); expect(wf.status).toBe(201);
+  });
+});

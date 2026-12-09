@@ -79,7 +79,7 @@ export function useSceneDraft(projectId: string, wf: Workflow | null, refresh: (
   const undo = useCallback(() => { const prev = past.current.pop(); if (!prev) return; future.current.unshift(cur.current); last.current = { key: "", at: 0 }; apply(prev); }, [apply]);
   const redo = useCallback(() => { const nx = future.current.shift(); if (!nx) return; past.current.push(cur.current); last.current = { key: "", at: 0 }; apply(nx); }, [apply]);
 
-  const vn = wf?.nodes.find(n => n.id === "final_voice"); const voiceWpm: number | null = vn ? Number((vn.params as any)?.wpm) || 150 : null;
+  const vn = wf?.nodes.find(n => n.id === "final_voice" && n.type === "voice.tts_local"); const voiceWpm: number | null = vn ? Number((vn.params as any)?.wpm) || 150 : null;
   return { draft, voiceWpm, fps: src.fps, editable: src.editable, state, change, undo, redo, canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
 }
 export type SceneDraftApi = ReturnType<typeof useSceneDraft>;

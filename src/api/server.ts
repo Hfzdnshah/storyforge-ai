@@ -1,5 +1,5 @@
 import type { CreatorOptions } from "../creator/template.js";
-import fs from "node:fs"; import path from "node:path";
+import fs from "node:fs"; import path from "node:path"; import crypto from "node:crypto"; import { probeVoice } from "../nodes/voice.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { z } from "zod";
@@ -136,6 +136,16 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
 
   // ---- creator ----
   const CreatorOpts = z.object({ finalScale: z.number().min(0.25).max(1).optional(), previewScale: z.number().min(0.25).max(1).optional(), openingSeconds: z.number().min(2).max(15).optional() }).strict();
+  // recorded narration upload: raw audio body, saved under <data>/voice/, ffprobe-validated; a rejected file is deleted (only the file this request wrote)
+  app.addContentTypeParser(["audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg", "audio/mp3", "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/flac", "audio/ogg", "audio/opus", "audio/aac", "application/octet-stream"], { parseAs: "buffer", bodyLimit: 64 * 1024 * 1024 }, (_r, body, done) => done(null, body));
+  app.post("/api/voice/upload", { bodyLimit: 64 * 1024 * 1024 }, async (req, reply) => {
+    const buf = req.body as Buffer; if (!Buffer.isBuffer(buf) || buf.length < 100) throw new ApiError(400 as any, "BAD_REQUEST", "send the audio file as the raw request body (content-type audio/*)");
+    const ext = path.extname(String((req.query as any).name ?? "")).toLowerCase() || ".wav"; if (!/^\.(wav|mp3|m4a|flac|ogg|opus|aac)$/.test(ext)) throw new ApiError(400 as any, "BAD_REQUEST", "unsupported audio extension (wav mp3 m4a flac ogg opus aac)");
+    const dir = path.join(dataRoot, "voice"); fs.mkdirSync(dir, { recursive: true }); const rel = path.join("voice", `rec_${crypto.randomBytes(8).toString("hex")}${ext}`); const abs = path.join(dataRoot, rel);
+    fs.writeFileSync(abs, buf, { flag: "wx" });
+    try { const info = await probeVoice(abs); return reply.status(201).send({ file: rel.split(path.sep).join("/"), durationSec: +info.durationSec.toFixed(2), codec: info.codec, bytes: buf.length }); }
+    catch (e) { fs.rmSync(abs, { force: true }); throw new ApiError(422 as any, "BAD_REQUEST", (e as Error).message); }
+  });
   app.post("/api/creator/projects", async (req, reply) => {
     const body: any = req.body ?? {}; let brief = body.brief ?? body; const opts: CreatorOptions = body.options ? parse(CreatorOpts, body.options) : {};
     if (body.scriptEngine === "ollama" && !brief.script) { // local AI script; explicit failure, never a silent fallback to the offline draft

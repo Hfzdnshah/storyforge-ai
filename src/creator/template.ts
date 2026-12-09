@@ -11,7 +11,7 @@ export const CreatorBrief = z.object({
   script: Script.optional(),
   /** Scene visuals: procedural (default, CPU only) or local ComfyUI images. */
   /** Optional local voice-over (espeak-ng or piper, already installed; never downloaded). Omit for the silent ambient-bed video. */
-  voice: z.object({ engine: z.enum(["espeak-ng", "piper"]).default("espeak-ng"), voice: z.string().regex(/^[A-Za-z0-9+_-]{1,40}$/).optional(), wpm: z.number().min(80).max(300).optional(), model: z.string().max(500).optional() }).optional(),
+  voice: z.object({ engine: z.enum(["espeak-ng", "piper", "import"]).default("espeak-ng"), /** engine "import": path (under the data dir) returned by POST /api/voice/upload */ file: z.string().max(500).regex(/^voice\/[A-Za-z0-9_.-]+$/).optional(), /** engine "import": recording length from the upload; the video is stretched/shrunk to fit it (scenes share the time by word count) */ durationSec: z.number().min(1).max(600).optional(), voice: z.string().regex(/^[A-Za-z0-9+_-]{1,40}$/).optional(), wpm: z.number().min(80).max(300).optional(), model: z.string().max(500).optional() }).refine(v => v.engine !== "import" || !!v.file, { message: "voice.file is required when engine is import" }).optional(),
   visuals: z.object({ engine: z.enum(["procedural", "comfyui"]).default("procedural"), model: z.string().max(200).optional(), characterPrompt: z.string().max(600).optional() }).optional(),
 });
 export type CreatorBrief = z.infer<typeof CreatorBrief>;
@@ -29,7 +29,7 @@ export interface CreatorOptions {
   /** how the script was produced when supplied by the host, e.g. "ollama:llama3.2" */
   scriptSource?: string;
 }
-export interface CreatorMeta { template: "creator.faceless-cpu@1"; heuristic: boolean; scriptSource: "claude-json" | "heuristic-offline" | (string & {}); visuals?: "procedural" | "comfyui"; voice?: "espeak-ng" | "piper"; title: string; idea: string; language: "en" | "ms"; durationSeconds: number; styleId: string; finalScale: number }
+export interface CreatorMeta { template: "creator.faceless-cpu@1"; heuristic: boolean; scriptSource: "claude-json" | "heuristic-offline" | (string & {}); visuals?: "procedural" | "comfyui"; voice?: "espeak-ng" | "piper" | "import"; title: string; idea: string; language: "en" | "ms"; durationSeconds: number; styleId: string; finalScale: number }
 export type CreatorWorkflow = Workflow & { meta: CreatorMeta };
 
 const FPS = 30;
@@ -53,6 +53,14 @@ export function heuristicScript(brief: Pick<CreatorBrief, "title" | "idea" | "la
   return Script.parse({ projectId: "creator", revision: 1, title: `${brief.title} (heuristic draft)`, language: brief.language, hooks: [first], selectedHook: 0, scenes, totalFrames: total });
 }
 
+const MIN_SCENE_FRAMES = 15;
+/** Retimes scenes so the video is `seconds` long, sharing time by narration word count (min 0.5 s per scene). Scene content is unchanged. */
+export function fitScriptToSeconds(script: Script, seconds: number, fps = FPS): Script {
+  const total = Math.max(script.scenes.length * MIN_SCENE_FRAMES, Math.round(seconds * fps)); const w = script.scenes.map(s => Math.max(1, s.narration.split(/\s+/).filter(Boolean).length)); const sw = w.reduce((a, b) => a + b, 0);
+  const free = total - script.scenes.length * MIN_SCENE_FRAMES; const raw = w.map(x => (x / sw) * free); const fr = raw.map(x => Math.floor(x)); let rest = free - fr.reduce((a, b) => a + b, 0);
+  raw.map((x, i) => [x - Math.floor(x), i] as const).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (rest > 0) { fr[i]++; rest--; } });
+  return Script.parse({ ...script, totalFrames: total, scenes: script.scenes.map((s, i) => ({ ...s, targetFrames: MIN_SCENE_FRAMES + fr[i] })) });
+}
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "storyforge";
 
 export const CREATOR_GATE_EDGES = {
@@ -68,7 +76,8 @@ export function compileCreatorWorkflow(rawBrief: unknown, opts: CreatorOptions =
   const heuristic = !brief.script;
   const ai = brief.visuals?.engine === "comfyui";
   if (ai && !brief.visuals?.model?.trim()) throw new Error("choose a ComfyUI model for AI visuals");
-  const script = brief.script ?? heuristicScript(brief, fps);
+  let script = brief.script ?? heuristicScript(brief, fps);
+  if (brief.voice?.engine === "import" && brief.voice.durationSec) script = fitScriptToSeconds(script, brief.voice.durationSec + 0.5, fps);
   const sum = script.scenes.reduce((a, s) => a + s.targetFrames, 0);
   if (sum !== script.totalFrames) throw new Error(`script totalFrames ${script.totalFrames} != sum of scene frames ${sum}`);
   const id = opts.id ?? `wf_${crypto.randomBytes(5).toString("hex")}`;
@@ -77,7 +86,7 @@ export function compileCreatorWorkflow(rawBrief: unknown, opts: CreatorOptions =
   const nodes: Workflow["nodes"] = []; const edges: Workflow["edges"] = []; let ei = 0;
   const N = (nid: string, type: string, params: P, c: number, r: number, label?: string) => nodes.push({ id: nid, type, version: 1, params, position: { x: col(c), y: r * 150 }, ...(label ? { label } : {}) });
   const E = (f: string, fp: string, t: string, tp: string) => edges.push({ id: `e${++ei}`, from: { nodeId: f, port: fp }, to: { nodeId: t, port: tp } });
-  const vo = brief.voice; const voiceParams: P = vo ? { engine: vo.engine, ...(vo.engine === "espeak-ng" ? { voice: vo.voice ?? brief.language } : vo.voice ? { voice: vo.voice } : {}), ...(vo.wpm ? { wpm: vo.wpm } : {}), ...(vo.model ? { model: vo.model } : {}) } : {};
+  const vo = brief.voice; const imp = vo?.engine === "import"; const voiceParams: P = vo?.engine === "import" ? { file: vo.file! } : vo ? { engine: vo.engine, ...(vo.engine === "espeak-ng" ? { voice: vo.voice ?? brief.language } : vo.voice ? { voice: vo.voice } : {}), ...(vo.wpm ? { wpm: vo.wpm } : {}), ...(vo.model ? { model: vo.model } : {}) } : {};
   const W = Math.round(1080 * finalScale), H = Math.round(1920 * finalScale);
 
   N("script", "core.script_inline", { script, heuristic }, 0, 0, heuristic ? "Script (heuristic offline draft)" : opts.scriptSource?.startsWith("ollama:") ? `Script (local AI: ${opts.scriptSource.slice(7)})` : "Script (Claude JSON)");
@@ -93,8 +102,8 @@ export function compileCreatorWorkflow(rawBrief: unknown, opts: CreatorOptions =
   N("preview_bed", "core.ambient_bed", {}, 6, 1);
   N("preview_mux", "core.mux", {}, 7, 0);
   if (vo) {
-    N("preview_voice", "voice.tts_local", voiceParams, 4, 2, "Voice-over (preview)"); N("preview_align", "voice.align_captions", {}, 5, 2); N("preview_mixv", "voice.mix", {}, 6, 2, "Mix voice + bed (preview)");
-    N("final_voice", "voice.tts_local", voiceParams, 9, 2, "Voice-over (final)"); N("final_align", "voice.align_captions", {}, 10, 2); N("final_mixv", "voice.mix", {}, 10, 3, "Mix voice + bed (final)");
+    N("preview_voice", imp ? "voice.import" : "voice.tts_local", voiceParams, 4, 2, "Voice-over (preview)"); if (!imp) N("preview_align", "voice.align_captions", {}, 5, 2); N("preview_mixv", "voice.mix", {}, 6, 2, "Mix voice + bed (preview)");
+    N("final_voice", imp ? "voice.import" : "voice.tts_local", voiceParams, 9, 2, "Voice-over (final)"); N("final_align", "voice.align_captions", {}, 10, 2); N("final_mixv", "voice.mix", {}, 10, 3, "Mix voice + bed (final)");
   }
   N("approve_preview", "review.approve_preview", { stage: "preview" }, 8, 0);
   N("final_render", "core.render_scenes", { scale: finalScale, final: true }, 9, 0, "Render final");
@@ -112,8 +121,9 @@ export function compileCreatorWorkflow(rawBrief: unknown, opts: CreatorOptions =
   if (ai) { E("approve_script", "pass", "scene_stills", "script"); E("style", "style", "scene_stills", "style"); for (const t of ["storyboard", "preview_render", "final_render"]) E("scene_stills", "images", t, "stills"); }
   // preview branch: opening only, held behind script + look approvals
   E("timeline", "timeline", "opening", "timeline");
-  const pvTl = vo ? "preview_align" : "opening", fnTl = vo ? "final_align" : "timeline";
-  if (vo) { E("opening", "timeline", "preview_voice", "timeline"); E("opening", "timeline", "preview_align", "timeline"); E("preview_voice", "voice", "preview_align", "voice"); }
+  const pvTl = vo && !imp ? "preview_align" : "opening", fnTl = vo ? "final_align" : "timeline";
+  // imported recordings span the whole video, so the 8 s preview keeps estimated captions (only the final branch aligns to the measured speech)
+  if (vo && !imp) { E("opening", "timeline", "preview_voice", "timeline"); E("opening", "timeline", "preview_align", "timeline"); E("preview_voice", "voice", "preview_align", "voice"); }
   E(pvTl, "timeline", "preview_render", "timeline"); E("style", "style", "preview_render", "style");
   for (const a of CREATOR_GATE_EDGES.previewRender) E(a, "approval", "preview_render", "gate");
   E("preview_render", "segments", "preview_assemble", "segments");
@@ -123,7 +133,7 @@ export function compileCreatorWorkflow(rawBrief: unknown, opts: CreatorOptions =
   else E("preview_bed", "audio", "preview_mux", "audio");
   E("preview_mux", "video", "approve_preview", "in");
   // full branch: cannot run without all three approvals
-  if (vo) { E("timeline", "timeline", "final_voice", "timeline"); E("timeline", "timeline", "final_align", "timeline"); E("final_voice", "voice", "final_align", "voice"); }
+  if (vo) { if (!imp) E("timeline", "timeline", "final_voice", "timeline"); E("timeline", "timeline", "final_align", "timeline"); E("final_voice", "voice", "final_align", "voice"); }
   E(fnTl, "timeline", "final_render", "timeline"); E("style", "style", "final_render", "style");
   for (const a of CREATOR_GATE_EDGES.finalRender) E(a, "approval", "final_render", "gate");
   E("final_render", "segments", "final_assemble", "segments");
