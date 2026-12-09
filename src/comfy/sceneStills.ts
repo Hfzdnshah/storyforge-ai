@@ -1,3 +1,4 @@
+import { retryScene } from "./retry.js";
 import fs from "node:fs"; import path from "node:path"; import crypto from "node:crypto"; import { z } from "zod";
 import { registerNode } from "../runtime/registry.js"; import { stable, sha } from "../runtime/executor.js";
 import type { Capabilities, ExecContext, NodeDefinition } from "../runtime/types.js";
@@ -55,8 +56,8 @@ export const comfySceneStillsNode: NodeDefinition = {
       if (!(fs.existsSync(file) && fs.statSync(file).size > 100)) {
         reused = false; fresh++; ctx.log(`scene ${s.id}: generating image (seed ${seed})`);
         const patched = applyMappings(graph, mappings, { prompt, negative: p.negative, seed, width: p.width, height: p.height, model: p.model });
-        const res = await runComfyJob(client, patched, { journal, key: `${ctx.runId}:${ctx.nodeId}:${s.id}`, outputNodeIds: mappings.outputNodeIds, signal: ctx.signal, probe, timeoutMs: p.timeoutSec * 1000, log: m => ctx.log(m), onProgress: pr => ctx.progress((k + pr.fraction) / scenes.length, `scene ${k + 1}/${scenes.length} step ${pr.value}/${pr.max}`) });
-        if (!res.files.length) throw new Error(`ComfyUI returned no image for scene ${s.id}`);
+        const res = await retryScene(s.id, attempt => runComfyJob(client, patched, { journal, key: `${ctx.runId}:${ctx.nodeId}:${s.id}:a${attempt}`, outputNodeIds: mappings.outputNodeIds, signal: ctx.signal, probe, timeoutMs: p.timeoutSec * 1000, log: m => ctx.log(m), onProgress: pr => ctx.progress((k + pr.fraction) / scenes.length, `scene ${k + 1}/${scenes.length} step ${pr.value}/${pr.max}`) }), { signal: ctx.signal, log: m => ctx.log(m) });
+        if (!res.files.length) throw new Error(`scene ${s.id}: ComfyUI returned no image`);
         const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, res.files[0].bytes); fs.renameSync(tmp, file);
       } else ctx.log(`scene ${s.id}: image cache hit`);
       out.push(await ctx.storeBuffer(fs.readFileSync(file), { mime: "image/png", ext: "png", origin: "comfyui", license: "generated locally with your ComfyUI and model; check the model's licence before commercial use", meta: { scene: s.id, seed, reused, model: p.model } }));

@@ -4,6 +4,7 @@ import type { NodeDefinition, ExecContext } from "../runtime/types.js";
 import type { AssetRef } from "../schema/index.js";
 import { run, ffprobe } from "../renderer/ffmpeg.js";
 import { alignTimelineToVoice, type Timeline, type VoiceTiming } from "./timeline.js";
+import { tagScene } from "../comfy/retry.js";
 import { getTtsAdapter, ttsDoctor } from "./tts.js";
 
 export { ttsDoctor };
@@ -72,7 +73,7 @@ registerNode({ type: "voice.tts_local", version: 1, label: "Local TTS Voice", ca
     const dir = ctx.tmpDir(); const parts: { id: string; file: string; startSec: number; maxSec: number; durSec: number }[] = []; const overruns: string[] = [];
     for (const [k, s] of tl.scenes.entries()) {
       const text = s.narration.trim(); if (!text) continue; const f = path.join(dir, `s${k}.wav`);
-      await ad.synthesize(text, f, { voice: p.voice, wpm: p.wpm, modelPath, signal: ctx.signal, pathEnv }); const durSec = await durOf(f);
+      try { await ad.synthesize(text, f, { voice: p.voice, wpm: p.wpm, modelPath, signal: ctx.signal, pathEnv }); } catch (e) { throw tagScene(e, s.id); } const durSec = await durOf(f);
       const maxSec = (s.end - s.start) / tl.fps; if (durSec > maxSec) { overruns.push(s.id); ctx.log(`scene ${s.id}: speech ${durSec.toFixed(2)}s exceeds scene ${maxSec.toFixed(2)}s; clipped`); }
       parts.push({ id: s.id, file: f, startSec: s.start / tl.fps, maxSec, durSec }); ctx.progress((k + 1) / tl.scenes.length, `tts scene ${s.id}`);
     }

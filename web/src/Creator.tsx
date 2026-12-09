@@ -137,7 +137,7 @@ function Project({ id, nav, rightW, setRightW }: { id: string; nav: Nav; rightW:
       </div>
       {p.customized && <div className="banner warn" style={{ borderRadius: 6, marginBottom: 10 }}>This graph was customized in Node Studio. Creator Mode shows it as-is and will never overwrite it.</div>}
       {stale && <div className="banner warn" role="status" data-testid="stale-banner" style={{ borderRadius: 6, marginBottom: 10 }}>The graph changed since this run (run on revision {run!.revision}, graph now {wf.revision}). Approvals below belong to the old revision and are disabled; start a new run.</div>}
-      {run?.status === "failed" && <div className="banner err" style={{ borderRadius: 6, marginBottom: 10 }}>Run failed: {run.nodes?.filter(n => n.status === "failed").map(n => `${n.nodeId}: ${n.error}`).join("; ") || run.error}</div>}
+      {run?.status === "failed" && <div className="banner err" style={{ borderRadius: 6, marginBottom: 10 }}>Run failed: {run.nodes?.filter(n => n.status === "failed").map(n => `${n.nodeId}: ${n.error}`).join("; ") || run.error}<div className="muted" data-testid="retry-hint">Retry picks up where it stopped: scenes already finished are reused, only the failed scene is redone.</div></div>}
 
       <div className="stage" aria-label="Video preview">
         {previewAsset
@@ -146,7 +146,7 @@ function Project({ id, nav, rightW, setRightW }: { id: string; nav: Nav; rightW:
       </div>
 
       <div className="row" style={{ marginBottom: 14 }}>
-        <button className="primary" onClick={start} disabled={busy || active || (run?.status === "waiting_approval" && !stale)} data-testid="start-run">{!run ? "Start" : run.status === "succeeded" ? "Run again" : run.status === "waiting_approval" ? (stale ? "Start new run" : "Waiting for your approval") : active ? "Running..." : "Restart"}</button>
+        <button className="primary" onClick={start} disabled={busy || active || (run?.status === "waiting_approval" && !stale)} data-testid="start-run">{!run ? "Start" : run.status === "succeeded" ? "Run again" : run.status === "waiting_approval" ? (stale ? "Start new run" : "Waiting for your approval") : active ? "Running..." : run?.status === "failed" ? "Retry failed step" : "Restart"}</button>
         {active && <span className="muted">Rendering on CPU. Opening and full renders take the longest.</span>}
       </div>
 

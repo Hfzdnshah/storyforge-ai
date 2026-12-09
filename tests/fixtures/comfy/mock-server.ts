@@ -20,7 +20,7 @@ export function buildObjectInfo(checkpoints: string[]) {
 
 export interface MockOptions {
   checkpoints?: string[]; stepMs?: number; steps?: number;
-  failExecution?: "oom" | "error"; dropWsAtStep?: number; paused?: boolean;
+  failExecution?: "oom" | "error"; /** fail only the first N jobs with an execution error, then behave normally */ failFirstJobs?: number; dropWsAtStep?: number; paused?: boolean;
   malformedStats?: boolean; redirectStats?: boolean; staleOutputs?: boolean; garbageView?: boolean; hideHistoryUntilDone?: boolean;
   version?: string;
 }
@@ -30,7 +30,7 @@ export interface Rec { method: string; path: string; query: string; body?: strin
 export class MockComfy {
   opts: Required<MockOptions>; server!: http.Server; port = 0; requests: Rec[] = []; uploads: Array<{ filename: string; size: number }> = [];
   jobs = new Map<string, Job>(); history: Record<string, any> = {}; files = new Map<string, Buffer>(); sockets = new Set<{ s: Duplex; clientId?: string }>(); private counter = 0; private working = false;
-  constructor(o: MockOptions = {}) { this.opts = { checkpoints: ["mock_sdxl_base.safetensors"], stepMs: 30, steps: 4, failExecution: undefined as any, dropWsAtStep: 0, paused: false, malformedStats: false, redirectStats: false, staleOutputs: false, garbageView: false, hideHistoryUntilDone: true, version: "0.3.99-mock", ...o }; }
+  constructor(o: MockOptions = {}) { this.opts = { checkpoints: ["mock_sdxl_base.safetensors"], stepMs: 30, steps: 4, failExecution: undefined as any, dropWsAtStep: 0, failFirstJobs: 0, paused: false, malformedStats: false, redirectStats: false, staleOutputs: false, garbageView: false, hideHistoryUntilDone: true, version: "0.3.99-mock", ...o }; }
   get url() { return `http://127.0.0.1:${this.port}`; }
   count(method: string, pathPrefix: string) { return this.requests.filter(r => r.method === method && r.path.startsWith(pathPrefix)).length; }
   async start() {
@@ -81,7 +81,7 @@ export class MockComfy {
       this.bcast(job, { type: "executing", data: { node: ks?.[0] ?? "3", prompt_id: id } });
       this.bcast(job, { type: "progress", data: { value: i, max: this.opts.steps, prompt_id: id, node: ks?.[0] ?? "3" } });
       if (this.opts.dropWsAtStep === i) this.dropSockets();
-      if (this.opts.failExecution && i === 2) {
+      if ((this.opts.failExecution || job.number <= this.opts.failFirstJobs) && i === 2) {
         const oom = this.opts.failExecution === "oom";
         const m = { prompt_id: id, node_id: "3", node_type: "KSampler", exception_message: oom ? "Allocation on device 0 would exceed allowed memory. CUDA out of memory." : "boom", exception_type: oom ? "torch.OutOfMemoryError" : "RuntimeError" };
         this.history[id] = { prompt: [job.number, id, job.graph, { client_id: job.clientId }, []], outputs: {}, status: { status_str: "error", completed: false, messages: [["execution_start", { prompt_id: id }], ["execution_error", m]] } };

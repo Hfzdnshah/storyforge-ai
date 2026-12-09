@@ -233,3 +233,15 @@ describe("graph nodes (runWorkflow)", () => {
     const segs = (r.nodes.seg.outputs as any).segments; expect(segs).toHaveLength(nScenes); expect(segs.reduce((a: number, s: any) => a + s.meta.frames, 0)).toBe(script.totalFrames);
   }, 180_000);
 });
+
+import { retryScene, tagScene } from "../src/comfy/retry.js";
+describe("retryScene", () => {
+  const mk = (code: any) => new ComfyError(code, "boom");
+  it("retries a transient error once, then succeeds; passes the attempt number", async () => { const seen: number[] = []; const r = await retryScene("s2", async a => { seen.push(a); if (a === 1) throw mk("TIMEOUT"); return "ok"; }, { delayMs: 1 }); expect(r).toBe("ok"); expect(seen).toEqual([1, 2]); });
+  it("never retries config errors, OOM or an aborted run, and tags the scene without changing the code", async () => {
+    for (const c of ["MISSING_MODEL", "OUT_OF_MEMORY", "INVALID_GRAPH", "CONNECTION_REFUSED"]) { let n = 0; await expect(retryScene("s3", async () => { n++; throw mk(c); }, { delayMs: 1 })).rejects.toMatchObject({ code: c, message: "scene s3: boom" }); expect(n).toBe(1); }
+    const ac = new AbortController(); ac.abort(); let n = 0; await expect(retryScene("s1", async () => { n++; throw mk("TIMEOUT"); }, { signal: ac.signal, delayMs: 1 })).rejects.toThrow(/scene s1/); expect(n).toBe(1);
+    expect(tagScene(tagScene(new Error("x"), "s1"), "s1").message).toBe("scene s1: x");
+  });
+  it("gives up after the attempt limit", async () => { let n = 0; await expect(retryScene("s1", async () => { n++; throw mk("EXECUTION_ERROR"); }, { attempts: 3, delayMs: 1 })).rejects.toMatchObject({ code: "EXECUTION_ERROR" }); expect(n).toBe(3); });
+});

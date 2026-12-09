@@ -100,6 +100,18 @@ describe("Creator with local AI visuals (end to end against mock ComfyUI)", () =
     expect(look2.gate).toBe("approve_look"); expect(comfy.count("POST", "/prompt")).toBe(4);
   }, 120000);
 
+  it("per-scene retry: a transient ComfyUI failure retries only that scene; a persistent one fails naming the scene", async () => {
+    const mk = async (o: any, id: string) => { comfy = await new MockComfy({ stepMs: 5, ...o }).start(); await call("PUT", "/api/providers/settings", { comfy: { url: comfy.url } });
+      const c = await call("POST", "/api/creator/projects", { brief: { title: id, idea: "I", language: "en", durationSeconds: 15, styleId: "SF01", script: script(3), visuals: { engine: "comfyui", model: "mock_sdxl_base.safetensors", characterPrompt: `fox ${id}` } }, options: { finalScale: 0.25, previewScale: 0.25, openingSeconds: 2 } });
+      const run = (await call("POST", `/api/workflows/${c.body.workflowId}/runs`, { revision: 1 })).body.runId; const g = await approveNext(run); return g.next; };
+    const next = await mk({ failFirstJobs: 1 }, "retry-ok"); const look = await wait(next); expect(look.status).toBe("waiting_approval");
+    expect(comfy!.count("POST", "/prompt")).toBe(4); // scene 1 twice, scenes 2 and 3 once
+    const stills = (await call("GET", `/api/runs/${next}/nodes/scene_stills`)).body; expect(JSON.stringify(stills)).toMatch(/retrying this scene only/);
+    await comfy!.stop(); comfy = undefined;
+    const next2 = await mk({ failExecution: "error" }, "retry-fail"); const failed = await wait(next2); expect(failed.status).toBe("failed");
+    expect(JSON.stringify(failed)).toMatch(/scene s1: /); expect(comfy!.count("POST", "/prompt")).toBe(2); // two attempts at scene 1, never scene 2
+  }, 120000);
+
   it("local AI script: failure is explicit and creates no project", async () => {
     const o = await mockOllama(["m"], [{ content: "nope" }, { content: "nope" }]); await call("PUT", "/api/providers/settings", { ollama: { url: o.url, model: "m" } });
     const before = (await call("GET", "/api/workflows")).body.length;
