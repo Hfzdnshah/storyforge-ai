@@ -42,8 +42,7 @@ export interface EpisodeRow { id: string; seriesId: string; number: number; titl
 
 export class SeriesStore {
   constructor(private db: DatabaseSync) {
-    db.exec(`CREATE TABLE IF NOT EXISTS series(id TEXT PRIMARY KEY, name TEXT, bible TEXT, created_at INTEGER, updated_at INTEGER);
-      CREATE TABLE IF NOT EXISTS series_episode(id TEXT PRIMARY KEY, series_id TEXT, number INTEGER, title TEXT, idea TEXT, project_id TEXT, workflow_id TEXT, metadata TEXT, created_at INTEGER, UNIQUE(series_id, number));`);
+    void db; // tables are created by the migration runner (RunStore runs it)
   }
   private row = (r: any): SeriesRow => ({ id: r.id, name: r.name, bible: SeriesBible.parse(JSON.parse(r.bible)), createdAt: r.created_at, updatedAt: r.updated_at });
   private ep = (r: any): EpisodeRow => ({ id: r.id, seriesId: r.series_id, number: r.number, title: r.title, idea: r.idea, projectId: r.project_id, workflowId: r.workflow_id, metadata: EpisodeMeta.parse(JSON.parse(r.metadata)), createdAt: r.created_at });

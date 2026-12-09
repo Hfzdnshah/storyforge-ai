@@ -1,3 +1,4 @@
+import { migrateDb } from "../runtime/migrations.js";
 import { DatabaseSync } from "node:sqlite"; import fs from "node:fs"; import path from "node:path"; import crypto from "node:crypto";
 import type { Consent, PostMetadata } from "./provider.js";
 
@@ -24,16 +25,8 @@ export class PublishingStore {
   constructor(public dataRoot: string, private nowFn: () => number = Date.now) {
     fs.mkdirSync(dataRoot, { recursive: true });
     this.db = new DatabaseSync(path.join(dataRoot, "storyforge.db"));
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
-      CREATE TABLE IF NOT EXISTS publishing_job(id TEXT PRIMARY KEY, project_id TEXT, export_id TEXT, asset_hash TEXT NOT NULL, asset_path TEXT, media_json TEXT, platform TEXT NOT NULL, account_ref TEXT NOT NULL, metadata_json TEXT NOT NULL, metadata_hash TEXT NOT NULL, scheduled_at_utc TEXT, timezone TEXT NOT NULL, status TEXT NOT NULL, provider TEXT NOT NULL, remote_post_id TEXT, attempt INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER, idempotency_key TEXT NOT NULL, consent_id TEXT, last_error TEXT, logical_key TEXT, visibility TEXT, media_url TEXT, intent_json TEXT, intent_at INTEGER, group_id TEXT, rule_id TEXT, post_url TEXT, reconnect_required INTEGER DEFAULT 0, lease_owner TEXT, lease_expires_at INTEGER, created_at INTEGER, updated_at INTEGER, allow_duplicate INTEGER DEFAULT 0, note TEXT);
-      CREATE UNIQUE INDEX IF NOT EXISTS ux_publishing_logical ON publishing_job(logical_key) WHERE logical_key IS NOT NULL AND status NOT IN ('canceled');
-      CREATE INDEX IF NOT EXISTS ix_publishing_status ON publishing_job(status, scheduled_at_utc);
-      CREATE TABLE IF NOT EXISTS consent(id TEXT PRIMARY KEY, actor TEXT NOT NULL, scope TEXT NOT NULL, account TEXT NOT NULL, platform TEXT NOT NULL, export_hash TEXT NOT NULL, metadata_hash TEXT NOT NULL, visibility TEXT NOT NULL, schedule TEXT, created_at INTEGER, expires_at INTEGER, revoked_at INTEGER, kind TEXT DEFAULT 'post', rule_id TEXT);
-      CREATE TABLE IF NOT EXISTS rule(id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 1, workflow_revision INTEGER, accounts TEXT, calendar TEXT, max_per_day INTEGER, policy TEXT, budget TEXT, consent_scope TEXT, updated_at INTEGER);
-      CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, job_id TEXT, data TEXT);
-      CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
-      CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
-      CREATE TABLE IF NOT EXISTS publishing_setting(key TEXT PRIMARY KEY, value TEXT);`);
+    this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;");
+    migrateDb(this.db, dataRoot); // schema lives in src/runtime/migrations.ts
   }
   now() { return this.nowFn(); }
   close() { this.db.close(); }

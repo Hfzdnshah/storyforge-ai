@@ -5,7 +5,7 @@ import fastifyStatic from "@fastify/static";
 import { z } from "zod";
 import "../nodes/index.js";
 import { RunStore, listNodes } from "../runtime/index.js";
-import { loadStyles } from "../renderer/styles.js"; import { MAX_REFERENCE_BYTES, REFERENCE_EXT, analyzeReference } from "../renderer/reference.js"; import { VariantError, VariantName, buildVariant, deleteVariant, nextVariantId, previewVariant, saveVariant, setUserStylesDir } from "../renderer/variants.js";
+import { loadStyles } from "../renderer/styles.js"; import { schemaState } from "../runtime/migrations.js"; import { MAX_REFERENCE_BYTES, REFERENCE_EXT, analyzeReference } from "../renderer/reference.js"; import { VariantError, VariantName, buildVariant, deleteVariant, nextVariantId, previewVariant, saveVariant, setUserStylesDir } from "../renderer/variants.js";
 import { run as runCmd } from "../renderer/ffmpeg.js";
 import { loadSettings, saveSettings, Settings } from "../providers/settings.js"; import { providerStatuses } from "../providers/status.js"; import { generateScript, OllamaError } from "../providers/ollama.js";
 import { StudioService } from "./service.js";
@@ -50,7 +50,7 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
   // ---- system ----
   let ffmpegProbe: Promise<{ ok: boolean; version?: string }> | undefined;
   const probeFfmpeg = () => ffmpegProbe ??= runCmd("ffmpeg", ["-version"]).then(r => ({ ok: r.code === 0, version: r.stdout.split("\n")[0] })).catch(() => ({ ok: false }));
-  app.get("/api/health", async () => ({ ok: true, node: process.version, ffmpeg: await probeFfmpeg(), queue: { depth: queue.depth }, nodeTypes: listNodes().length, styles: loadStyles().length, recoveredInterruptedRuns: recovered.length, integrations: { comfy: "not_probed", publishing: "not_configured" } }));
+  app.get("/api/health", async () => ({ ok: true, schema: (({ current, latest }) => ({ current, latest }))(schemaState(store.db)), node: process.version, ffmpeg: await probeFfmpeg(), queue: { depth: queue.depth }, nodeTypes: listNodes().length, styles: loadStyles().length, recoveredInterruptedRuns: recovered.length, integrations: { comfy: "not_probed", publishing: "not_configured" } }));
   // custom style variants: a built-in style plus validated colour/caption/motion overrides, stored under <data>/styles. Built-ins are never modified.
   setUserStylesDir(path.join(dataRoot, "styles"));
   const vErr = (e: unknown) => { if (e instanceof VariantError) throw e.code === "NOT_FOUND" ? notFound("custom style") : e.code === "IN_USE" ? conflict("CONFLICT", e.message) : invalid(e.message); throw e; };

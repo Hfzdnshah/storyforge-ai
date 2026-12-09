@@ -41,3 +41,9 @@ Live runs need a key (env `ZERNIO_API_KEY`), `STORYFORGE_PUBLISH_LIVE=1`, `--liv
 
 ## Next recommended
 One real end-to-end run of each integration before adding features.
+
+## Schema migrations (done)
+- `src/runtime/migrations.ts`: versioned, checksummed, transactional (`BEGIN IMMEDIATE`) migrations tracked in `schema_migration`. `RunStore`/`PublishingStore` call `migrateDb` on open.
+- Rules: **append only**; never edit an applied migration (checksum mismatch is refused); a DB newer than the app is refused.
+- An existing DB gets a safety copy (`VACUUM INTO <data>/backups/storyforge-before-vN-<ts>.db`) before the first pending migration.
+- CLI: `db status` (read-only, exit 1 if newer/changed) and `db migrate`. `/api/health` returns `schema: {current, latest}`.

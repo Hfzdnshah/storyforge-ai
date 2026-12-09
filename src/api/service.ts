@@ -21,10 +21,7 @@ const j = (s: string | null | undefined) => (s ? JSON.parse(s) : undefined);
 
 export class StudioService {
   constructor(public store: RunStore, public dataRoot: string) {
-    store.db.exec(`
-      CREATE TABLE IF NOT EXISTS queued_run(id TEXT PRIMARY KEY, workflow_id TEXT, revision INTEGER, targets TEXT, state TEXT, error TEXT, continued_from TEXT, continued_by TEXT, created_at INTEGER, updated_at INTEGER);
-      CREATE TABLE IF NOT EXISTS creator_project(id TEXT PRIMARY KEY, workflow_id TEXT UNIQUE, brief TEXT, created_at INTEGER);
-    `);
+    // tables are created by the migration runner (RunStore runs it)
   }
 
   // ---------- workflows ----------

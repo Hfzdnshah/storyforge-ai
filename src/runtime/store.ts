@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite"; import fs from "node:fs"; import path from "node:path";
+import { migrateDb } from "./migrations.js";
 import type { RunEvent, NodeRunRecord } from "./types.js";
 
 export class RunStore {
@@ -6,15 +7,8 @@ export class RunStore {
   constructor(public dataRoot: string) {
     fs.mkdirSync(dataRoot, { recursive: true });
     this.db = new DatabaseSync(path.join(dataRoot, "storyforge.db"));
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
-      CREATE TABLE IF NOT EXISTS run(id TEXT PRIMARY KEY, workflow_id TEXT, workflow_revision INTEGER, graph_hash TEXT, graph_json TEXT, targets TEXT, status TEXT, created_at INTEGER, updated_at INTEGER);
-      CREATE TABLE IF NOT EXISTS node_run(run_id TEXT, node_id TEXT, status TEXT, input_hash TEXT, cache_key TEXT, outputs TEXT, error TEXT, started_at INTEGER, finished_at INTEGER, attempt INTEGER, external_job_id TEXT, cache_hit INTEGER, PRIMARY KEY(run_id,node_id), FOREIGN KEY(run_id) REFERENCES run(id));
-      CREATE TABLE IF NOT EXISTS run_event(run_id TEXT, seq INTEGER, node_id TEXT, kind TEXT, status TEXT, data TEXT, at INTEGER, PRIMARY KEY(run_id,seq), FOREIGN KEY(run_id) REFERENCES run(id));
-      CREATE TABLE IF NOT EXISTS cache_entry(cache_key TEXT PRIMARY KEY, node_type TEXT, outputs TEXT, created_at INTEGER);
-      CREATE TABLE IF NOT EXISTS workflow(id TEXT PRIMARY KEY, name TEXT, revision INTEGER, json TEXT, updated_at INTEGER);
-      CREATE TABLE IF NOT EXISTS workflow_revision(id TEXT, revision INTEGER, json TEXT, saved_at INTEGER, PRIMARY KEY(id,revision));
-      CREATE TABLE IF NOT EXISTS approval(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, node_id TEXT, artifact_hash TEXT, decision TEXT, actor TEXT, at INTEGER);
-    `);
+    this.db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
+    migrateDb(this.db, dataRoot); // schema lives in src/runtime/migrations.ts
   }
   createRun(r: { id: string; workflowId: string; revision: number; graphHash: string; graphJson: string; targets: string[] }) {
     const now = Date.now();
