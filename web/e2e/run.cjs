@@ -210,8 +210,14 @@ async function startApi() {
       await page.waitForFunction(old => document.querySelector("[data-testid=style-preview]")?.getAttribute("src") !== old, first, { timeout: 15000 }); await shot("13-styles-preview");
       await page.getByLabel("Caption box colour").fill("#808080"); await page.getByLabel("Caption text colour").fill("#888888"); await page.getByTestId("style-error").waitFor({ timeout: 10000 }); assert(await page.getByTestId("save-variant").isDisabled(), "unreadable caption colours cannot be saved");
       await page.getByLabel("Caption box colour").fill("#102030"); await page.getByLabel("Caption text colour").fill("#ffffff"); await page.getByLabel("Style name").fill("E2E center"); await page.waitForFunction(() => !document.querySelector("[data-testid=style-error]"), null, { timeout: 10000 });
+      { // reference analyzer: a dark vertical image suggests Midnight Dossiers and fills the form
+        const refPng = require("node:path").join(require("node:os").tmpdir(), `sf-e2e-ref-${process.pid}.png`); require("node:child_process").spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x101826:s=270x480:d=1", "-frames:v", "1", refPng]);
+        await page.getByLabel("Reference file").setInputFiles(refPng); await page.getByTestId("reference-result").waitFor({ timeout: 15000 }); assert((await page.getByTestId("reference-result").innerText()).includes("Midnight Dossiers"), "reference suggests a built-in style");
+        await page.getByTestId("apply-suggestion").click(); await page.waitForFunction(() => document.querySelector("select[aria-label='Start from']").selectedOptions[0].textContent === "Midnight Dossiers", null, { timeout: 5000 }); require("node:fs").rmSync(refPng, { force: true });
+        await page.getByLabel("Caption box colour").fill("#102030"); await page.getByLabel("Caption text colour").fill("#ffffff"); await page.getByLabel("Style name").fill("E2E center"); await page.waitForFunction(() => !document.querySelector("[data-testid=style-error]"), null, { timeout: 10000 });
+      }
       await page.getByTestId("save-variant").click(); await page.getByTestId("my-styles").waitFor(); assert((await page.getByTestId("my-styles").innerText()).includes("E2E center"), "variant listed");
-      const st = (await J("GET", "/api/styles")).body; assert(st.some(x => x.variantOf === "SF01" && x.name === "E2E center"), "variant offered by /api/styles");
+      const st = (await J("GET", "/api/styles")).body; assert(st.some(x => x.variantOf === "SF02" && x.name === "E2E center"), "variant offered by /api/styles");
       assert(st.find(x => x.id === "SF01").name === "Lantern Fables", "built-in unchanged");
     });
 

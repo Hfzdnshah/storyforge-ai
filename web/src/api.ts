@@ -77,6 +77,10 @@ export const api = {
   seriesCancel: (id: string) => post<{ cancelled: unknown[] }>(`/api/series/${id}/queue/cancel`),
   publishDefaults: (id: string) => get<{ source: "series" | "project"; series?: string; episode?: number; title: string; summary: string; hashtags: string[]; language: "en" | "ms" }>(`/api/creator/projects/${id}/publish-defaults`),
   platformFit: (id: string) => get<{ rendered: boolean; platforms: PlatformFitApi[] }>(`/api/creator/projects/${id}/platform-fit`),
+  analyzeReference: async (file: File): Promise<ReferenceReportApi> => {
+    const res = await fetch(`/api/styles/analyze-reference?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
+    const d: any = await res.json().catch(() => ({})); if (!res.ok) throw new ApiError(res.status, d?.code ?? "ERROR", d?.message ?? `HTTP ${res.status}`, d); return d;
+  },
   styleVariantCreate: (baseId: string, name: string, overrides: unknown) => post<{ style: { id: string; name: string }; warnings: string[] }>("/api/styles/variants", { baseId, name, overrides }),
   styleVariantDelete: (id: string) => call<void>("DELETE", `/api/styles/variants/${id}`),
   stylePreview: async (baseId: string, overrides: unknown, caption?: string): Promise<string> => {
@@ -102,3 +106,4 @@ export interface SeriesBibleApi { premise: string; tone?: string; language: "en"
 export interface SeriesApi { id: string; name: string; bible: SeriesBibleApi }
 export interface SeriesEpisodeApi { id: string; number: number; title: string; idea: string; projectId: string; workflowId: string; metadata: { description: string; hashtags: string[]; notes: string }; run: null | { id: string; status: string; waitingFor?: string; error?: string } }
 export interface PlatformFitApi { platform: "tiktok" | "instagram" | "youtube"; status: "ok" | "warn" | "blocked"; problems: string[]; warnings: string[]; limits: { maxDurationSec: number; maxMB: number; maxHashtags: number; maxCaption: number } }
+export interface ReferenceReportApi { kind: "video" | "image"; width: number; height: number; durationSec?: number; vertical: boolean; colours: { hex: string; share: number }[]; brightness: string; saturation: string; pacing?: { cutsPerSec: number; label: string }; suggestion: { baseId: string; reason: string; overrides: { palette: { captionPlate: string; captionText: string }; motion: { transitionFrames: number } }; notes: string[] } }

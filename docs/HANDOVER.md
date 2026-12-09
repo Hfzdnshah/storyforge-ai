@@ -13,7 +13,9 @@ Checks: `npm run typecheck`, `npm test`, `npm run e2e` (all green at handover: 2
 
 4. **Series + batch queue** (`src/series/`, `web/src/Series.tsx`, route `/series`) — series bible (premise, tone, characters, rules, look, language, length, voice, hashtags, CTA) shared by every episode; batch add up to 20 episodes (Ollama scripts: max 5) as normal creator projects; per-episode metadata (caption, hashtags, notes); queue start/cancel runs episodes one at a time and STOPS at each approval gate (never approves, exports or posts). Bible edits apply to new episodes only. API: `/api/series[/:id[/episodes[/:eid]|/queue/start|/queue/cancel]]`.
 5. **Platform fit** (`src/publishing/fit.ts`, `GET /api/creator/projects/:id/platform-fit`, Inspector panel) — per-platform pass/check/blocked against the published limits (duration, size, 9:16, caption, hashtags); estimate from the plan until the final render exists; uses the episode caption/hashtags for series projects. Read-only: it never changes or posts anything.
-6. **Recorded voice import, voice-over, overrun warning, per-scene retry** (see git log).
+6. **Publish defaults** — `GET /api/creator/projects/:id/publish-defaults`: a series episode's caption/hashtags/title prefill the Publish panel (still dry-run only in the UI; live posting rules unchanged).
+7. **Custom style variants + reference analyzer** (`src/renderer/variants.ts`, `reference.ts`, `web/src/Styles.tsx`, route `/styles`) — variants of a built-in style stored in `<data>/styles/<BASE>-vN.json`; ONLY knobs the renderers honour are offered (caption plate/text colours, position, max lines, side/bottom margins, font size, weight 400/600/700, scene fade) because scene artwork colours are hardcoded in each renderer; contrast < 3:1 is refused, < 4.5:1 warns; live PNG preview; an in-use variant cannot be deleted. Reference analyzer (`POST /api/styles/analyze-reference`, raw body, temp file deleted) reads dominant colours, brightness, chroma and cut rate and SUGGESTS a built-in style + caption colours + fade (heuristic, labelled as such); nothing from the reference is stored or copied.
+8. **Recorded voice import, voice-over, overrun warning, per-scene retry** (see git log).
 
 ## Safety rules (do not weaken)
 Dry-run default. Live = `STORYFORGE_PUBLISH_LIVE=1` + `--live` + owner consent bound to export/metadata/account/platform/visibility/schedule. Token only from env `ZERNIO_API_KEY`, redacted, never in frontend. Ambiguous outcomes reconcile, never resend. No paid/mandatory APIs.
@@ -32,7 +34,7 @@ Dry-run default. Live = `STORYFORGE_PUBLISH_LIVE=1` + `--live` + owner consent b
 Submit an approved job with `storyforge publishing run --job ID` (dry-run unless live; `--retry [--confirm-not-posted]` after a failure).
 Live runs need a key (env `ZERNIO_API_KEY`), `STORYFORGE_PUBLISH_LIVE=1`, `--live`, owner consent; after a failed create, `retry` demands proof no remote post exists (list posts) before `confirmNotPostedRemotely`.
 
-## Deferred
+## Deferred / blocked
 Node Studio Pro, analytics/autopilot/Command Office, asset library, subtitle styling, voice-over wiring, migration runner.
 
 ## Next recommended

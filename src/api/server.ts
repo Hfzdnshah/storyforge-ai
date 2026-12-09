@@ -1,11 +1,11 @@
 import type { CreatorOptions } from "../creator/template.js";
-import fs from "node:fs"; import path from "node:path"; import crypto from "node:crypto"; import { probeVoice } from "../nodes/voice.js";
+import fs from "node:fs"; import os from "node:os"; import path from "node:path"; import crypto from "node:crypto"; import { probeVoice } from "../nodes/voice.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { z } from "zod";
 import "../nodes/index.js";
 import { RunStore, listNodes } from "../runtime/index.js";
-import { loadStyles } from "../renderer/styles.js"; import { VariantError, VariantName, buildVariant, deleteVariant, nextVariantId, previewVariant, saveVariant, setUserStylesDir } from "../renderer/variants.js";
+import { loadStyles } from "../renderer/styles.js"; import { MAX_REFERENCE_BYTES, REFERENCE_EXT, analyzeReference } from "../renderer/reference.js"; import { VariantError, VariantName, buildVariant, deleteVariant, nextVariantId, previewVariant, saveVariant, setUserStylesDir } from "../renderer/variants.js";
 import { run as runCmd } from "../renderer/ffmpeg.js";
 import { loadSettings, saveSettings, Settings } from "../providers/settings.js"; import { providerStatuses } from "../providers/status.js"; import { generateScript, OllamaError } from "../providers/ollama.js";
 import { StudioService } from "./service.js";
@@ -63,6 +63,13 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
   });
   app.delete("/api/styles/variants/:id", async (req, reply) => {
     const id = (req.params as any).id; try { const users = service.workflowsUsingStyle(id); if (users.length) throw new VariantError(`${id} is used by ${users.length} project(s); change their style first`, "IN_USE"); deleteVariant(id); return reply.status(204).send(); } catch (e) { return vErr(e); }
+  });
+  // reference analyzer: a user-supplied image or video is analysed for abstract look statistics and deleted right after. Nothing is stored or copied into styles.
+  app.post("/api/styles/analyze-reference", { bodyLimit: MAX_REFERENCE_BYTES }, async (req) => {
+    const buf = req.body as Buffer; if (!Buffer.isBuffer(buf) || buf.length < 100) throw invalid("send the reference file as the raw request body (content-type application/octet-stream)");
+    const ext = path.extname(String((req.query as any).name ?? "")).toLowerCase(); if (!REFERENCE_EXT.has(ext)) throw invalid("unsupported reference type (png, jpg, webp, mp4, mov, webm, mkv)");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sf-ref-")); const f = path.join(dir, `ref${ext}`);
+    try { fs.writeFileSync(f, buf); return await analyzeReference(f, ext); } catch (e: any) { throw invalid(String(e?.message ?? e).slice(0, 300)); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
   app.post("/api/styles/preview", async (req, reply) => {
     const b: any = req.body ?? {}; try {
