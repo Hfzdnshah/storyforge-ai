@@ -397,6 +397,21 @@ describe("no credential leak", () => {
   });
 });
 
+describe("publishing run command", () => {
+  it("dry-run: previews the request, no remote post, no state change to published", async () => {
+    setup({ live: false }); const j = await ready("youtube"); const out = await publishingCli(["run", "--job", j.id], root, { service: svc });
+    expect(out.code).toBe(0); expect((out.body as any).dryRun).toBe(true); expect(JSON.stringify(out.body)).not.toContain(SECRET); expect(svc.store.getJob(j.id)!.remotePostId).toBeNull();
+  });
+  it("missing job / missing --job are clean errors", async () => {
+    setup({ live: false });
+    expect((await publishingCli(["run", "--job", "pj_nope"], root, { service: svc })).body).toMatchObject({ error: "not_found" }); expect((await publishingCli(["run"], root, { service: svc })).body).toMatchObject({ error: "bad_args" });
+  });
+  it("live: submits an eligible job exactly once; second run is skipped (no resend)", async () => {
+    setup({ live: true }); const j = await ready("instagram"); const a = await publishingCli(["run", "--job", j.id], root, { service: svc }); expect(a.code).toBe(0);
+    const n = svc.store.getJob(j.id)!.remotePostId; expect(n).toBeTruthy(); const b = await publishingCli(["run", "--job", j.id], root, { service: svc }); expect(svc.store.getJob(j.id)!.remotePostId).toBe(n); expect((b.body as any).run.skipped).toBeTruthy();
+  });
+});
+
 describe("audit log and store", () => {
   it("audit_log is append-only", async () => { const j = await draft("instagram"); void j; expect(() => svc.store.db.exec("UPDATE audit_log SET actor='x'")).toThrow(/append-only/); expect(() => svc.store.db.exec("DELETE FROM audit_log")).toThrow(/append-only/); expect(svc.store.auditLog().length).toBeGreaterThan(0); });
   it("lease heartbeat extends only for the owner", () => { const s = svc.store; const id = "pj_x"; void id; });

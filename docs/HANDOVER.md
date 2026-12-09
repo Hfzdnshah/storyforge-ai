@@ -25,7 +25,7 @@ Dry-run default. Live = `STORYFORGE_PUBLISH_LIVE=1` + `--live` + owner consent b
 ## Still unverified
 - ComfyUI and Ollama never run against real servers (only fake-server tests).
 - YouTube/Instagram live posting (no such accounts connected); Instagram drafts are refused by design.
-- CLI gap: no command runs an approved (`eligible`) job; `schedule` just resets it. A script calling `service.run` was used.
+Submit an approved job with `storyforge publishing run --job ID` (dry-run unless live; `--retry [--confirm-not-posted]` after a failure).
 Live runs need a key (env `ZERNIO_API_KEY`), `STORYFORGE_PUBLISH_LIVE=1`, `--live`, owner consent; after a failed create, `retry` demands proof no remote post exists (list posts) before `confirmNotPostedRemotely`.
 
 ## Deferred
