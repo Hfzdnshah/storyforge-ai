@@ -1,6 +1,6 @@
 // `storyforge publishing accounts|draft|approve|schedule|status|pause|reconcile`. DEFAULT DRY RUN: external writes need BOTH env STORYFORGE_PUBLISH_LIVE=1 and --live, plus a valid owner consent.
 import fs from "node:fs"; import path from "node:path";
-import { ZernioProvider } from "./zernio.js"; import { PublishingService, PublishingError } from "./service.js"; import { generateMetadata } from "./metadata.js";
+import { createZernioProvider } from "./zernio2.js"; import { PublishingService, PublishingError } from "./service.js"; import { generateMetadata } from "./metadata.js";
 import { maskId, redact, type Platform, type PublishingProvider } from "./provider.js";
 
 export interface CliResult { body: unknown; code: number }
@@ -10,7 +10,7 @@ export async function publishingCli(argv: string[], dataRoot: string, deps: CliD
   const flag = (n: string) => { const i = rest.indexOf(`--${n}`); return i >= 0 ? rest[i + 1] : undefined; };
   const has = (n: string) => rest.includes(`--${n}`);
   const live = process.env.STORYFORGE_PUBLISH_LIVE === "1" && has("live");
-  const service = deps.service ?? new PublishingService(deps.provider ?? new ZernioProvider({ liveWrites: live }), { dataRoot, liveWrites: live, defaultTimezone: flag("tz") });
+  const service = deps.service ?? new PublishingService(deps.provider ?? createZernioProvider({ liveWrites: live }), { dataRoot, liveWrites: live, defaultTimezone: flag("tz") });
   const actor = flag("actor") ?? "owner"; const need = (n: string) => { const v = flag(n); if (!v) throw new PublishingError("bad_args", `--${n} is required`); return v; };
   const mode = { dryRun: !service.live };
   try {

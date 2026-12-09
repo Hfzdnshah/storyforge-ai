@@ -10,7 +10,7 @@ import { run as runCmd } from "../renderer/ffmpeg.js";
 import { loadSettings, saveSettings, Settings } from "../providers/settings.js"; import { providerStatuses } from "../providers/status.js"; import { generateScript, OllamaError } from "../providers/ollama.js";
 import { StudioService } from "./service.js";
 import { RunQueue } from "./queue.js";
-import { PublishingService, PublishingStore, ZernioProvider, registerPublishingRoutes } from "../publishing/index.js";
+import { PublishingService, PublishingStore, createZernioProvider, registerPublishingRoutes } from "../publishing/index.js";
 import type { PublishingProvider } from "../publishing/provider.js";
 import { ApiError, conflict, invalid, notFound } from "./errors.js";
 
@@ -153,7 +153,7 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
 
   // ---- publishing (dry-run by default; see docs/spec/PUBLISHING.md) ----
   const live = process.env.STORYFORGE_PUBLISH_LIVE === "1";
-  const publishing = o.publishing?.service ?? new PublishingService(o.publishing?.provider ?? new ZernioProvider({ liveWrites: live }), { dataRoot, liveWrites: live });
+  const publishing = o.publishing?.service ?? new PublishingService(o.publishing?.provider ?? createZernioProvider({ liveWrites: live }), { dataRoot, liveWrites: live });
   registerPublishingRoutes(app, { service: publishing });
 
   // ---- static web UI (if built) ----
