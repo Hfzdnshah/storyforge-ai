@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest"; import fs from "node:fs"; import os from "node:os"; import path from "node:path"; import crypto from "node:crypto"; import { z } from "zod";
 import Fastify from "fastify";
 import { registerNode, runWorkflow, RunStore } from "../src/runtime/index.js"; import "../src/nodes/index.js";
-import { MockProvider, mockAccount, PublishingService, PublishingError, ZernioProvider, ProviderError, generateMetadata, zonedToUtc, utcToLocal, parseSchedule, sanitizeHashtags, calendar, registerPublishingRoutes, publishingCli, type Platform, type PostMetadata, type WriteAuth, type Consent } from "../src/publishing/index.js";
+import { MockProvider, mockAccount, PublishingService, PublishingError, ZernioProvider, ZernioV2Provider, createZernioProvider, ProviderError, generateMetadata, zonedToUtc, utcToLocal, parseSchedule, sanitizeHashtags, calendar, registerPublishingRoutes, publishingCli, type Platform, type PostMetadata, type WriteAuth, type Consent } from "../src/publishing/index.js";
 import { PublishingStore } from "../src/publishing/store.js";
 
 const T0 = Date.parse("2027-03-01T00:00:00Z"); // 08:00 Asia/Kuala_Lumpur
@@ -289,6 +289,100 @@ describe("zernio adapter over a fake HTTP server", () => {
   });
 });
 
+describe("zernio v2 adapter over a fake HTTP server", () => {
+  const J = (o: any, s = 200, h: any = {}) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json", ...h } });
+  const mk = (handler: (u: string, init: any, n: number) => Response | Promise<Response>, extra: any = {}) => { const log: Array<{ url: string; init: any }> = []; const f = (async (u: any, init: any) => { log.push({ url: String(u), init }); return handler(String(u), init, log.length); }) as any; const p = new ZernioV2Provider({ env: { ZERNIO_API_KEY: SECRET }, fetchImpl: f, sleep: async () => {}, liveWrites: true, jobPollMs: 0, ...extra }); return { p, log }; };
+  const auth = async (platform: Platform = "youtube") => { const j = await ready(platform); const c = svc.store.getConsent(j.consentId!)!; return { j, auth: { consent: c, exportHash: j.assetHash, metadataHash: j.metadataHash, account: j.accountRef, platform: j.platform, visibility: j.visibility, schedule: j.scheduledAtUTC, now: clock.t } as WriteAuth }; };
+  const pubReq = (j: any, au: WriteAuth) => ({ idempotencyKey: "idem-2", accountId: j.accountRef, platform: j.platform, mediaUrl: "https://media.zernio.com/temp/x.mp4", metadata: j.metadata, scheduledAtUTC: j.scheduledAtUTC, timezone: j.timezone, auth: au });
+  it("factory defaults to v2 on api.zernio.com/v2; v1 selectable", () => {
+    expect(createZernioProvider({ env: {} })).toBeInstanceOf(ZernioV2Provider); expect(createZernioProvider({ env: { ZERNIO_API_VERSION: "v1" } })).not.toBeInstanceOf(ZernioV2Provider);
+  });
+  it("lists accounts with cursor pagination, reads id, Bearer from env", async () => {
+    const { p, log } = mk(u => u.includes("cursor=c2") ? J({ data: [{ id: "a2", platform: "youtube", username: "y", isActive: false }], pagination: { nextCursor: null } }) : J({ data: [{ id: "a1", platform: "tiktok", username: "x", isActive: true }, { id: "z", platform: "linkedin" }], pagination: { nextCursor: "c2" } }));
+    const a = await p.listAccounts(); expect(a.map(x => x.id)).toEqual(["a1", "a2"]); expect(a[1]).toMatchObject({ needsReconnect: true, canPost: false });
+    expect(log[0].url).toMatch(/^https:\/\/api\.zernio\.com\/v2\/accounts\?limit=100/); expect(log[0].init.headers.Authorization).toBe(`Bearer ${SECRET}`);
+  });
+  it("body: UTC scheduledFor, no timezone/_id fields; due-now uses publishNow; dry-run does no network", async () => {
+    const { j, auth: au } = await auth("youtube"); const z = new ZernioV2Provider({ env: { ZERNIO_API_KEY: SECRET }, fetchImpl: (async () => { throw new Error("net"); }) as any });
+    const dry = await z.scheduleOrPublish(pubReq(j, au)); expect(dry.dryRun).toBe(true); const b: any = (dry.requestPreview as any).body;
+    expect(b.scheduledFor).toBe(j.scheduledAtUTC); expect(b).not.toHaveProperty("timezone"); expect(b).not.toHaveProperty("publishNow"); expect(b.platforms[0].platformOptions).toMatchObject({ title: expect.any(String) }); expect(b.platforms[0]).not.toHaveProperty("platformSpecificData"); expect(b).not.toHaveProperty("tiktokSettings");
+    expect(z.buildPostBody({ ...pubReq(j, au), scheduledAtUTC: null })).toMatchObject({ publishNow: true });
+  });
+  it("accounts: tolerant of missing isActive/displayName; health from status/canPost/needsReconnect", async () => {
+    const { p } = mk(() => J({ data: [{ id: "a1", platform: "tiktok", username: "x" }, { id: "a2", platform: "youtube", username: "y", status: "disconnected" }, { id: "a3", platform: "instagram", username: "i", canPost: false, issues: ["token expired"] }, { id: "a4", platform: "tiktok", username: "t", needsReconnect: true }], pagination: { nextCursor: null } }));
+    const a = await p.listAccounts(); const by = Object.fromEntries(a.map(x => [x.id, x]));
+    expect(by.a1).toMatchObject({ active: true, canPost: true, needsReconnect: false }); expect(by.a1.displayName).toBeUndefined();
+    expect(by.a2).toMatchObject({ active: false, canPost: false, needsReconnect: true });
+    expect(by.a3).toMatchObject({ active: true, canPost: false, issues: ["token expired"] });
+    expect(by.a4).toMatchObject({ active: false, canPost: false, needsReconnect: true });
+  });
+  it("draft: tiktok = platformOptions.draft + publishNow, never public; youtube = private, no isDraft; instagram refused (unverified)", async () => {
+    const z = new ZernioV2Provider({ env: { ZERNIO_API_KEY: SECRET } });
+    for (const pf of ["tiktok", "youtube"] as const) {
+      const { j, auth: au } = await auth(pf); const b: any = z.buildPostBody({ ...pubReq(j, au), metadata: md(pf, "draft"), scheduledAtUTC: null });
+      expect(b).not.toHaveProperty("scheduledFor"); expect(b).not.toHaveProperty("isDraft");
+      if (pf === "tiktok") { expect(b.publishNow).toBe(true); expect(b.platforms[0].platformOptions).toMatchObject({ draft: true, privacyLevel: "SELF_ONLY" }); } else { expect(b).not.toHaveProperty("publishNow"); expect(b.platforms[0].platformOptions.visibility).toBe("private"); }
+    }
+    const { j, auth: au } = await auth("instagram");
+    expect(() => z.buildPostBody({ ...pubReq(j, au), metadata: md("instagram", "draft"), scheduledAtUTC: null })).toThrow(/not verified for instagram/);
+    expect((z.buildPostBody({ ...pubReq(j, au), metadata: md("instagram", "private"), scheduledAtUTC: null }) as any).publishNow).toBe(true);
+  });
+  it("tiktok body is the live-validated v2 shape: camelCase platformOptions incl. videoMadeWithAi", async () => {
+    const z = new ZernioV2Provider({ env: { ZERNIO_API_KEY: SECRET } }); const { j, auth: au } = await auth("tiktok");
+    const b: any = z.buildPostBody({ ...pubReq(j, au), metadata: md("tiktok", "private"), scheduledAtUTC: "2027-03-02T01:00:00.000Z" });
+    expect(b.platforms[0].platformOptions).toMatchObject({ privacyLevel: "SELF_ONLY", contentPreviewConfirmed: true, expressConsentGiven: true, videoMadeWithAi: true });
+    expect(Object.keys(b.platforms[0].platformOptions).filter(k => k.includes("_"))).toEqual([]); expect(b.scheduledFor).toBe("2027-03-02T01:00:00.000Z");
+  });
+  it("live gates: no consent -> refused before any request", async () => {
+    const { j, auth: au } = await auth(); const { p, log } = mk(() => J({}));
+    await expect(p.scheduleOrPublish({ ...pubReq(j, au), auth: { ...au, consent: { ...au.consent, revokedAt: 1 } } })).rejects.toMatchObject({ kind: "unauthorized_write" }); expect(log).toHaveLength(0);
+    await expect(new ZernioV2Provider({ env: { ZERNIO_API_KEY: SECRET }, fetchImpl: (async () => J({})) as any }).uploadMedia({ filePath: file, filename: "x.mp4", mime: "video/mp4", sha256: j.assetHash, auth: au })).rejects.toMatchObject({ kind: "blocked_dry_run" });
+  });
+  it("scheduled 201: sends Idempotency-Key, maps id + status scheduled", async () => {
+    const { j, auth: au } = await auth(); const { p, log } = mk(() => J({ id: "pv1", status: "scheduled", scheduledFor: j.scheduledAtUTC, platforms: [{ platform: "youtube", status: "scheduled" }] }, 201));
+    const r = await p.scheduleOrPublish(pubReq(j, au)); expect(r).toMatchObject({ remotePostId: "pv1", state: "scheduled" }); expect(log).toHaveLength(1); expect(log[0].init.headers["Idempotency-Key"]).toBe("idem-2"); expect(log[0].url).toBe("https://api.zernio.com/v2/posts");
+  });
+  it("due-now 202: polls job_post_{id} then reads the post; failed job -> failed", async () => {
+    const { j, auth: au } = await auth(); let jobs = 0;
+    const ok = mk(u => u.endsWith("/posts") ? J({ id: "pv2", status: "publishing", platforms: [{ platform: "youtube", status: "processing" }] }, 202) : u.includes("/jobs/") ? J({ id: "job_post_pv2", status: ++jobs < 2 ? "running" : "succeeded" }) : J({ id: "pv2", status: "published", platforms: [{ platform: "youtube", status: "published", platformPostUrl: "https://youtu.be/abc" }] }));
+    expect(await ok.p.scheduleOrPublish(pubReq(j, au))).toMatchObject({ remotePostId: "pv2", state: "published", url: "https://youtu.be/abc" }); expect(ok.log.some(l => l.url.endsWith("/jobs/job_post_pv2"))).toBe(true);
+    const bad = mk(u => u.endsWith("/posts") ? J({ id: "pv3", status: "publishing", platforms: [{ platform: "youtube", status: "processing" }] }, 202) : J({ status: "failed", error: { message: "boom" } }));
+    expect(await bad.p.scheduleOrPublish(pubReq(j, au))).toMatchObject({ state: "failed" });
+  });
+  it("typed errors: auth, quota, rate limit, media, validation; secret never echoed", async () => {
+    const { j, auth: au } = await auth(); const E = (code: string, type: string, s: number, extra: any = {}) => J({ error: { code, type, message: `m ${SECRET}`, ...extra } }, s);
+    await expect(mk(() => E("invalid_api_key", "authentication_error", 401)).p.listAccounts()).rejects.toMatchObject({ kind: "auth" });
+    await expect(mk(() => E("plan_limit_reached", "permission_error", 403)).p.scheduleOrPublish(pubReq(j, au))).rejects.toMatchObject({ kind: "auth" }); // permission class
+    await expect(mk(() => E("usage_billing_required", "api_error", 402)).p.scheduleOrPublish(pubReq(j, au))).rejects.toMatchObject({ kind: "quota" });
+    await expect(mk(() => E("media_unsupported_codec", "invalid_request_error", 400, { param: "mediaItems.0" })).p.scheduleOrPublish(pubReq(j, au))).rejects.toMatchObject({ kind: "permanent_media" });
+    const e: any = await mk(() => E("unknown_field", "invalid_request_error", 400, { param: "foo", requestId: "r1" })).p.scheduleOrPublish(pubReq(j, au)).catch(x => x); expect(e.kind).toBe("permanent"); expect(e.message).not.toContain(SECRET); expect(e.message).toContain("foo");
+  });
+  it("409 duplicate_content adopts existingPostId; timeout is ambiguous, never resent", async () => {
+    const { j, auth: au } = await auth(); let posted = 0;
+    const { p } = mk((u, init) => init.method === "POST" ? (posted++, J({ error: { code: "duplicate_content", type: "invalid_request_error", message: "dup", details: { existingPostId: "pold" } } }, 409)) : J({ id: "pold", status: "scheduled", platforms: [{ platform: "youtube", status: "scheduled" }] }));
+    expect(await p.scheduleOrPublish(pubReq(j, au))).toMatchObject({ remotePostId: "pold", state: "scheduled" }); expect(posted).toBe(1);
+    await expect(mk(() => { throw new Error("socket hang up"); }, { maxRetries: 0 }).p.scheduleOrPublish(pubReq(j, au))).rejects.toMatchObject({ kind: "ambiguous" });
+  });
+  it("media: create upload -> PUT without API key -> complete (retries 404) -> url", async () => {
+    const { j, auth: au } = await auth(); let c = 0;
+    const { p, log } = mk((u, init) => u.endsWith("/media/uploads") ? J({ id: "up1", uploadUrl: "https://storage.example/put?sig=1" }, 201) : init.method === "PUT" ? new Response("", { status: 200 }) : ++c < 2 ? J({ error: { code: "not_found", type: "not_found", message: "nf" } }, 404) : J({ id: "up1", url: "https://media.zernio.com/v2/x.mp4" }));
+    expect(await p.uploadMedia({ filePath: file, filename: "x.mp4", mime: "video/mp4", sha256: j.assetHash, auth: au })).toEqual({ publicUrl: "https://media.zernio.com/v2/x.mp4" });
+    const put = log.find(l => l.init.method === "PUT")!; expect(put.init.headers.Authorization).toBeUndefined(); expect(log.filter(l => l.url.endsWith("/complete"))).toHaveLength(2);
+    // live-verified: wrong route (endpoint_not_found) is not "file not in storage yet" and must not be retried
+    const { p: p2, log: log2 } = mk((u, init) => u.endsWith("/media/uploads") ? J({ id: "up1", uploadUrl: "https://storage.example/put?sig=1" }, 201) : init.method === "PUT" ? new Response("", { status: 200 }) : J({ error: { code: "endpoint_not_found", type: "not_found", message: "No such operation" } }, 404));
+    await expect(p2.uploadMedia({ filePath: file, filename: "x.mp4", mime: "video/mp4", sha256: j.assetHash, auth: au })).rejects.toMatchObject({ kind: "not_found" }); expect(log2.filter(l => l.url.endsWith("/complete"))).toHaveLength(1);
+    // live-verified: v2 requires Idempotency-Key on upload create (and we send it on completion), stable per file hash
+    const create = log.find(l => l.url.endsWith("/media/uploads"))!; expect(create.init.headers["Idempotency-Key"]).toBe(`upload-${j.assetHash}`);
+    for (const c of log.filter(l => l.url.endsWith("/complete"))) expect(c.init.headers["Idempotency-Key"]).toBe(`upload-${j.assetHash}-complete`);
+  });
+  it("reconcile paginates by cursor; retry posts to /retries; cancel deletes", async () => {
+    const { j, auth: au } = await auth("instagram"); const sa = j.scheduledAtUTC;
+    const { p } = mk((u, init) => init.method === "DELETE" ? new Response(null, { status: 204 }) : init.method === "POST" ? J({ id: "px", status: "publishing" }, 202) : u.includes("/jobs/") ? J({ status: "succeeded" }) : u.includes("cursor=n2") ? J({ data: [{ id: "px", status: "scheduled", content: "hello", scheduledFor: sa, platforms: [{ platform: "instagram", accountId: j.accountRef, status: "scheduled" }] }], pagination: {} }) : u.includes("/posts/px") ? J({ id: "px", status: "published", platforms: [{ status: "published" }] }) : J({ data: [], pagination: { nextCursor: "n2" } }));
+    expect(await p.reconcile({ idempotencyKey: "k", accountId: j.accountRef, platform: "instagram", scheduledAtUTC: sa, caption: "hello" })).toMatchObject({ remotePostId: "px", state: "scheduled" });
+    expect(await p.retry("px", au)).toMatchObject({ state: "published" }); expect(await p.cancel("px", au)).toEqual({ cancelled: true });
+  });
+});
+
 describe("no credential leak", () => {
   it("token echoed by an error body never reaches errors, job state, audit log or API views", async () => {
     const f = (async (u: any) => String(u).includes("/media/presign") ? new Response(JSON.stringify({ message: `invalid key ${SECRET} Bearer ${SECRET}` }), { status: 400 }) : new Response("{}")) as any;
@@ -300,6 +394,21 @@ describe("no credential leak", () => {
   it("dry-run preview and CLI output carry no token", async () => {
     setup({ live: false }); const j = await ready("youtube"); const r = await svc.run(j.id); expect(JSON.stringify(r)).not.toContain(SECRET);
     const out = await publishingCli(["accounts"], root, { service: svc }); expect(JSON.stringify(out.body)).not.toMatch(/acc_tt_0001aaaa/); expect(JSON.stringify(out.body)).toContain("aaaa"); expect((out.body as any).dryRun).toBe(true);
+  });
+});
+
+describe("publishing run command", () => {
+  it("dry-run: previews the request, no remote post, no state change to published", async () => {
+    setup({ live: false }); const j = await ready("youtube"); const out = await publishingCli(["run", "--job", j.id], root, { service: svc });
+    expect(out.code).toBe(0); expect((out.body as any).dryRun).toBe(true); expect(JSON.stringify(out.body)).not.toContain(SECRET); expect(svc.store.getJob(j.id)!.remotePostId).toBeNull();
+  });
+  it("missing job / missing --job are clean errors", async () => {
+    setup({ live: false });
+    expect((await publishingCli(["run", "--job", "pj_nope"], root, { service: svc })).body).toMatchObject({ error: "not_found" }); expect((await publishingCli(["run"], root, { service: svc })).body).toMatchObject({ error: "bad_args" });
+  });
+  it("live: submits an eligible job exactly once; second run is skipped (no resend)", async () => {
+    setup({ live: true }); const j = await ready("instagram"); const a = await publishingCli(["run", "--job", j.id], root, { service: svc }); expect(a.code).toBe(0);
+    const n = svc.store.getJob(j.id)!.remotePostId; expect(n).toBeTruthy(); const b = await publishingCli(["run", "--job", j.id], root, { service: svc }); expect(svc.store.getJob(j.id)!.remotePostId).toBe(n); expect((b.body as any).run.skipped).toBeTruthy();
   });
 });
 

@@ -25,6 +25,8 @@ export const SceneInput = z.object({
   narration: z.string(), visualDescription: z.string(), captionText: z.string(),
   targetFrames: z.number().int().positive(), sfxCue: z.string().optional(),
   motif: z.string().optional(),
+  /** Visual variation counter. Absent = original look; bumping it re-seeds only this scene so only its segment re-renders. */
+  variant: z.number().int().min(0).optional(),
 });
 export const Script = z.object({
   projectId: z.string().default("local"), revision: z.number().int().default(1),

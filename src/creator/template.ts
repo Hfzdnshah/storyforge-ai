@@ -9,6 +9,8 @@ export const CreatorBrief = z.object({
   durationSeconds: z.union([z.literal(15), z.literal(30), z.literal(60)]),
   styleId: z.string().min(1).max(40),
   script: Script.optional(),
+  /** Scene visuals: procedural (default, CPU only) or local ComfyUI images. */
+  visuals: z.object({ engine: z.enum(["procedural", "comfyui"]).default("procedural"), model: z.string().max(200).optional(), characterPrompt: z.string().max(600).optional() }).optional(),
 });
 export type CreatorBrief = z.infer<typeof CreatorBrief>;
 
@@ -22,8 +24,10 @@ export interface CreatorOptions {
   /** opening cut length seconds (default 8, 2..15) */
   openingSeconds?: number;
   fps?: number;
+  /** how the script was produced when supplied by the host, e.g. "ollama:llama3.2" */
+  scriptSource?: string;
 }
-export interface CreatorMeta { template: "creator.faceless-cpu@1"; heuristic: boolean; scriptSource: "claude-json" | "heuristic-offline"; title: string; idea: string; language: "en" | "ms"; durationSeconds: number; styleId: string; finalScale: number }
+export interface CreatorMeta { template: "creator.faceless-cpu@1"; heuristic: boolean; scriptSource: "claude-json" | "heuristic-offline" | (string & {}); visuals?: "procedural" | "comfyui"; title: string; idea: string; language: "en" | "ms"; durationSeconds: number; styleId: string; finalScale: number }
 export type CreatorWorkflow = Workflow & { meta: CreatorMeta };
 
 const FPS = 30;
@@ -60,6 +64,8 @@ export function compileCreatorWorkflow(rawBrief: unknown, opts: CreatorOptions =
   const brief = CreatorBrief.parse(rawBrief);
   const fps = opts.fps ?? FPS; const previewScale = opts.previewScale ?? 0.5; const finalScale = opts.finalScale ?? 1;
   const heuristic = !brief.script;
+  const ai = brief.visuals?.engine === "comfyui";
+  if (ai && !brief.visuals?.model?.trim()) throw new Error("choose a ComfyUI model for AI visuals");
   const script = brief.script ?? heuristicScript(brief, fps);
   const sum = script.scenes.reduce((a, s) => a + s.targetFrames, 0);
   if (sum !== script.totalFrames) throw new Error(`script totalFrames ${script.totalFrames} != sum of scene frames ${sum}`);
@@ -71,9 +77,10 @@ export function compileCreatorWorkflow(rawBrief: unknown, opts: CreatorOptions =
   const E = (f: string, fp: string, t: string, tp: string) => edges.push({ id: `e${++ei}`, from: { nodeId: f, port: fp }, to: { nodeId: t, port: tp } });
   const W = Math.round(1080 * finalScale), H = Math.round(1920 * finalScale);
 
-  N("script", "core.script_inline", { script, heuristic }, 0, 0, heuristic ? "Script (heuristic offline draft)" : "Script (Claude JSON)");
+  N("script", "core.script_inline", { script, heuristic }, 0, 0, heuristic ? "Script (heuristic offline draft)" : opts.scriptSource?.startsWith("ollama:") ? `Script (local AI: ${opts.scriptSource.slice(7)})` : "Script (Claude JSON)");
   N("approve_script", "review.approve_script", { stage: "script" }, 1, 0);
   N("style", "core.style_preset", { styleId: brief.styleId }, 1, 1);
+  if (ai) N("scene_stills", "comfy.scene_stills", { model: brief.visuals!.model!.trim(), ...(brief.visuals!.characterPrompt?.trim() ? { characterPrompt: brief.visuals!.characterPrompt.trim() } : {}) }, 2, 2, "AI scene images (ComfyUI)");
   N("timeline", "core.scene_timeline", { fps, width: 1080, height: 1920 }, 2, 0);
   N("storyboard", "core.storyboard", {}, 3, 1);
   N("approve_look", "review.approve_look", { stage: "look" }, 4, 1);
@@ -95,6 +102,7 @@ export function compileCreatorWorkflow(rawBrief: unknown, opts: CreatorOptions =
   E("approve_script", "pass", "timeline", "script"); E("style", "style", "timeline", "style");
   E("timeline", "timeline", "storyboard", "timeline"); E("style", "style", "storyboard", "style");
   E("storyboard", "boards", "approve_look", "in");
+  if (ai) { E("approve_script", "pass", "scene_stills", "script"); E("style", "style", "scene_stills", "style"); for (const t of ["storyboard", "preview_render", "final_render"]) E("scene_stills", "images", t, "stills"); }
   // preview branch: opening only, held behind script + look approvals
   E("timeline", "timeline", "opening", "timeline");
   E("opening", "timeline", "preview_render", "timeline"); E("style", "style", "preview_render", "style");
@@ -114,6 +122,6 @@ export function compileCreatorWorkflow(rawBrief: unknown, opts: CreatorOptions =
   E("final_mux", "video", "export", "video"); E("timeline", "timeline", "export", "timeline"); E("qa", "report", "export", "qa"); E("style", "style", "export", "style");
   for (const a of CREATOR_GATE_EDGES.export) E(a, "approval", "export", "gate");
 
-  const meta: CreatorMeta = { template: "creator.faceless-cpu@1", heuristic, scriptSource: heuristic ? "heuristic-offline" : "claude-json", title: brief.title, idea: brief.idea, language: brief.language, durationSeconds: Math.round(script.totalFrames / fps), styleId: brief.styleId, finalScale };
+  const meta: CreatorMeta = { template: "creator.faceless-cpu@1", heuristic, scriptSource: heuristic ? "heuristic-offline" : opts.scriptSource ?? "claude-json", ...(ai ? { visuals: "comfyui" as const } : {}), title: brief.title, idea: brief.idea, language: brief.language, durationSeconds: Math.round(script.totalFrames / fps), styleId: brief.styleId, finalScale };
   return { schemaVersion: 1, id, revision: 1, name: brief.title, nodes, edges, outputs: [{ nodeId: "export", port: "export" }], meta } as CreatorWorkflow;
 }

@@ -8,7 +8,7 @@ export const StyleSchema = z.object({
   id: z.string(), version: z.number().int(), name: z.string(), category: z.string(), tags: z.array(z.string()), rendererKey: z.string(),
   palette: z.record(z.string()), typography: z.object({ family: z.string(), size: z.number(), weight: z.number() }),
   caption: z.object({ position: z.enum(["bottom", "center"]), maxLines: z.number().int(), safeMargins: z.object({ side: z.number(), top: z.number(), bottom: z.number() }) }),
-  motion: z.object({ tempo: z.number(), transitionFrames: z.number().int() }), license: z.string(), description: z.string(), recommendedUse: z.string(), complexity: z.enum(["low", "medium", "high"]),
+  motion: z.object({ tempo: z.number(), transitionFrames: z.number().int() }), license: z.string(), imagePrompt: z.string().optional(), description: z.string(), recommendedUse: z.string(), complexity: z.enum(["low", "medium", "high"]),
 });
 const renderers = new Map<string, StyleRenderer>();
 export function registerRenderer(r: StyleRenderer) { renderers.set(r.key, r); }

@@ -7,6 +7,7 @@
   "caption": { "position": "bottom", "maxLines": 3, "safeMargins": { "side": 0.08, "top": 0.12, "bottom": 0.2 } },
   "motion": { "tempo": 1.1, "transitionFrames": 4 },
   "license": "StoryForge original, procedural; fonts: Inter (SIL OFL 1.1)",
+  "imagePrompt": "moody noir mystery illustration, deep midnight blues, harsh pools of light, film grain, dossier aesthetic",
   "description": "Slate-blue night scenes with amber clue highlights, pinned evidence cards, red string, searchlight sweeps and hard suspense cuts.",
   "recommendedUse": "Mysteries, true-crime style explainers, reveals and twists", "complexity": "medium"
 }

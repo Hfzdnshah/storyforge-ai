@@ -7,6 +7,7 @@
   "caption": { "position": "bottom", "maxLines": 3, "safeMargins": { "side": 0.08, "top": 0.12, "bottom": 0.2 } },
   "motion": { "tempo": 1, "transitionFrames": 8 },
   "license": "StoryForge original, procedural; fonts: Inter (SIL OFL 1.1)",
+  "imagePrompt": "tiny handmade clay town diorama, soft studio light, playful colours, miniature stop-motion look",
   "description": "Soft pastel geometric toy-town with rounded clay-like shapes, layered depth and springy bounce animation.",
   "recommendedUse": "Kids, light-hearted tales, friendly explainers", "complexity": "low"
 }

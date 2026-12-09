@@ -21,7 +21,7 @@ export function buildTimeline(script: Script, opts: { fps: number; width: number
   scenes.forEach((s, i) => {
     const start = cursor, end = cursor + s.targetFrames; cursor = end;
     const motif = s.motif ?? MOTIFS[Math.min(i, MOTIFS.length - 1)] ?? "resolve";
-    out.push({ id: s.id, start, end, motif: i === scenes.length - 1 && scenes.length > 1 ? "resolve" : motif, seed: (opts.seed + i * 7919) >>> 0, captions: splitCaption(s.captionText || s.narration, s.targetFrames), narration: s.narration });
+    out.push({ id: s.id, start, end, motif: i === scenes.length - 1 && scenes.length > 1 ? "resolve" : motif, seed: (opts.seed + i * 7919 + (s.variant ?? 0) * 104729) >>> 0, captions: splitCaption(s.captionText || s.narration, s.targetFrames), narration: s.narration });
   });
   if (cursor !== script.totalFrames) throw new Error(`script totalFrames ${script.totalFrames} != sum of scene frames ${cursor}`);
   return { fps: opts.fps, width: opts.width, height: opts.height, totalFrames: cursor, scenes: out, captionAccuracy: "estimated-from-word-count" };

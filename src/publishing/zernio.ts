@@ -9,29 +9,29 @@ export interface ZernioConfig {
   baseUrl?: string; liveWrites?: boolean; env?: Record<string, string | undefined>; fetchImpl?: typeof fetch;
   maxRetries?: number; maxRetryAfterMs?: number; timeoutMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number;
 }
-type Http = { status: number; headers: Headers; body: any };
+export type Http = { status: number; headers: Headers; body: any };
 
 export class ZernioProvider implements PublishingProvider {
   readonly name = "zernio";
-  private base: string; private live: boolean; private env: Record<string, string | undefined>; private f: typeof fetch; private maxRetries: number; private maxRetryAfter: number; private timeout: number; private sleep: (ms: number) => Promise<void>;
-  constructor(private cfg: ZernioConfig = {}) {
+  protected base: string; protected live: boolean; protected env: Record<string, string | undefined>; protected f: typeof fetch; protected maxRetries: number; protected maxRetryAfter: number; protected timeout: number; protected sleep: (ms: number) => Promise<void>;
+  constructor(protected cfg: ZernioConfig = {}) {
     this.env = cfg.env ?? process.env;
     this.base = (cfg.baseUrl ?? this.env.ZERNIO_BASE_URL ?? "https://zernio.com/api/v1").replace(/\/+$/, "");
     this.live = cfg.liveWrites === true; this.f = cfg.fetchImpl ?? fetch; this.maxRetries = cfg.maxRetries ?? 3; this.maxRetryAfter = cfg.maxRetryAfterMs ?? 60_000; this.timeout = cfg.timeoutMs ?? 30_000;
     this.sleep = cfg.sleep ?? (ms => new Promise(r => setTimeout(r, ms)));
   }
   get tokenConfigured() { return Boolean(this.env.ZERNIO_API_KEY); }
-  private token(): string { const t = this.env.ZERNIO_API_KEY; if (!t) throw new ProviderError("auth", "ZERNIO_API_KEY is not set in the environment", { code: "no_token" }); return t; }
-  private scrub(s: string) { return redact(s, [this.env.ZERNIO_API_KEY]); }
+  protected token(): string { const t = this.env.ZERNIO_API_KEY; if (!t) throw new ProviderError("auth", "ZERNIO_API_KEY is not set in the environment", { code: "no_token" }); return t; }
+  protected scrub(s: string) { return redact(s, [this.env.ZERNIO_API_KEY]); }
 
-  private requireWrite(auth: WriteAuth | undefined, what: string) {
+  protected requireWrite(auth: WriteAuth | undefined, what: string) {
     if (!this.live) throw new ProviderError("blocked_dry_run", `${what}: dry-run (liveWrites is not true)`);
     if (!auth) throw new ProviderError("unauthorized_write", `${what}: consent required`);
     const p = consentProblem(auth); if (p) throw new ProviderError("unauthorized_write", `${what}: ${p}`);
   }
 
   /** Single bounded-retry HTTP call. attempts: 429 -> Retry-After; 5xx -> retried only if `idempotent`; network error -> retried only if idempotent else ambiguous. */
-  private async http(method: string, path: string, o: { body?: unknown; headers?: Record<string, string>; idempotent: boolean; absolute?: boolean; rawBody?: Buffer; noAuth?: boolean }): Promise<Http> {
+  protected async http(method: string, path: string, o: { body?: unknown; headers?: Record<string, string>; idempotent: boolean; absolute?: boolean; rawBody?: Buffer; noAuth?: boolean }): Promise<Http> {
     const url = o.absolute ? path : this.base + path; let attempt = 0;
     for (;;) {
       attempt++;
@@ -59,7 +59,7 @@ export class ZernioProvider implements PublishingProvider {
       return { status: res.status, headers: res.headers, body: json };
     }
   }
-  private fail(h: Http, what: string): never {
+  protected fail(h: Http, what: string): never {
     const code = h.body?.code ?? h.body?.error?.code; const msg = this.scrub(String(h.body?.message ?? h.body?.error?.message ?? h.body?.error ?? `HTTP ${h.status}`));
     if (h.status === 401 || h.status === 403) throw new ProviderError("auth", `${what}: ${msg} (needs reconnect/new credentials)`, { httpStatus: h.status, code });
     if (h.status === 402 || /quota|usage_billing|payment_required|payment_method|insufficient_funds|upgrade/i.test(`${code} ${msg}`)) throw new ProviderError("quota", `${what}: blocked by plan/billing: ${msg}`, { httpStatus: h.status, code });
@@ -120,7 +120,7 @@ export class ZernioProvider implements PublishingProvider {
     const st = this.mapPost(post);
     return { dryRun: false, remotePostId: post._id, state: st.state, url: st.url, raw: { status: h.status } };
   }
-  private mapPost(post: any): RemoteStatus {
+  protected mapPost(post: any): RemoteStatus {
     const e = post.platforms?.[0]; const es = e?.status; const ps = post.status; let state: RemoteState;
     if (e?.platformSpecificData?.isDraft && es === "published") state = "draft_delivered";
     else if (ps === "pending_approval") state = "pending_approval";
@@ -131,7 +131,7 @@ export class ZernioProvider implements PublishingProvider {
     else if (es === "processing" || ps === "publishing") state = "processing";
     else if (ps === "draft") state = "draft";
     else state = "scheduled";
-    return { remotePostId: post._id, state, url: e?.platformPostUrl || undefined, error: e?.errorMessage ? this.scrub(e.errorMessage) : undefined, errorCategory: e?.errorCategory, scheduledAtUTC: post.scheduledFor ? new Date(post.scheduledFor).toISOString() : undefined, raw: undefined };
+    return { remotePostId: post.id ?? post._id, state, url: e?.platformPostUrl || undefined, error: e?.errorMessage ? this.scrub(e.errorMessage) : undefined, errorCategory: e?.errorCategory, scheduledAtUTC: post.scheduledFor ? new Date(post.scheduledFor).toISOString() : undefined, raw: undefined };
   }
   async getStatus(id: string): Promise<RemoteStatus> {
     const h = await this.http("GET", `/posts/${encodeURIComponent(id)}`, { idempotent: true }); if (h.status >= 400) this.fail(h, "get post");

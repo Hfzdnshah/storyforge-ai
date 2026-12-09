@@ -10,7 +10,7 @@ interface Job { runId: string; workflowId: string; revision: number; targets: st
 export class RunQueue {
   private jobs: Job[] = []; private current?: Job; private controllers = new Map<string, AbortController>();
   private waiters: Array<() => void> = []; private closed = false; private pumping = false;
-  constructor(private svc: StudioService, private projectRoot: string, private policy = { requireApprovals: true, requiredGates: 3, requiredGatesExport: 1 }) {}
+  constructor(private svc: StudioService, private projectRoot: string, private policy = { requireApprovals: true, requiredGates: 3, requiredGatesExport: 1 }, private extraServices?: () => Record<string, unknown>) {}
 
   private setState(id: string, state: string, error?: string, extra: { continuedBy?: string } = {}) {
     this.svc.store.db.prepare("UPDATE queued_run SET state=?, error=COALESCE(?,error), continued_by=COALESCE(?,continued_by), updated_at=? WHERE id=?").run(state, error ?? null, extra.continuedBy ?? null, Date.now(), id);
@@ -60,7 +60,7 @@ export class RunQueue {
         this.setState(job.runId, "started");
         try {
           await primeComfyForWorkflow(job.graph); // non-fatal; no-op without comfy nodes
-          await runWorkflow(job.graph, { dataRoot: this.svc.dataRoot, store: this.svc.store, runId: job.runId, targets: job.targets, signal: ctl.signal, concurrency: 2, approvals: this.svc.approvalsMap(job.workflowId), services: { projectRoot: this.projectRoot, policy: this.policy } });
+          await runWorkflow(job.graph, { dataRoot: this.svc.dataRoot, store: this.svc.store, runId: job.runId, targets: job.targets, signal: ctl.signal, concurrency: 2, approvals: this.svc.approvalsMap(job.workflowId), services: { projectRoot: this.projectRoot, policy: this.policy, ...(this.extraServices?.() ?? {}) } });
           this.setState(job.runId, "done");
         } catch (e: any) { this.setState(job.runId, "failed", String(e?.message ?? e).slice(0, 2000)); }
         finally { this.controllers.delete(job.runId); this.current = undefined; }

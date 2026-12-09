@@ -1,2 +1,2 @@
-export * from "./provider.js"; export * from "./metadata.js"; export * from "./time.js"; export { ZernioProvider } from "./zernio.js"; export { MockProvider, mockAccount } from "./mock.js";
+export * from "./provider.js"; export * from "./metadata.js"; export * from "./time.js"; export { ZernioProvider } from "./zernio.js"; export { ZernioV2Provider, createZernioProvider, ZERNIO_V2_BASE } from "./zernio2.js"; export { MockProvider, mockAccount } from "./mock.js";
 export { PublishingStore } from "./store.js"; export { PublishingService, PublishingError } from "./service.js"; export { calendar } from "./calendar.js"; export { registerPublishingRoutes } from "./routes.js"; export { publishingCli } from "./cli.js";

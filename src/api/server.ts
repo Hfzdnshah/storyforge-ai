@@ -1,3 +1,4 @@
+import type { CreatorOptions } from "../creator/template.js";
 import fs from "node:fs"; import path from "node:path";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
@@ -6,9 +7,10 @@ import "../nodes/index.js";
 import { RunStore, listNodes } from "../runtime/index.js";
 import { loadStyles } from "../renderer/styles.js";
 import { run as runCmd } from "../renderer/ffmpeg.js";
+import { loadSettings, saveSettings, Settings } from "../providers/settings.js"; import { providerStatuses } from "../providers/status.js"; import { generateScript, OllamaError } from "../providers/ollama.js";
 import { StudioService } from "./service.js";
 import { RunQueue } from "./queue.js";
-import { PublishingService, PublishingStore, ZernioProvider, registerPublishingRoutes } from "../publishing/index.js";
+import { PublishingService, PublishingStore, createZernioProvider, registerPublishingRoutes } from "../publishing/index.js";
 import type { PublishingProvider } from "../publishing/provider.js";
 import { ApiError, conflict, invalid, notFound } from "./errors.js";
 
@@ -25,7 +27,7 @@ const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 export async function createServer(o: ServerOptions): Promise<StudioServer> {
   const dataRoot = path.resolve(o.dataRoot); const store = new RunStore(dataRoot); const service = new StudioService(store, dataRoot);
   const recovered = service.recover().interruptedRuns;
-  const queue = new RunQueue(service, o.projectRoot ?? process.cwd(), o.policy);
+  const queue = new RunQueue(service, o.projectRoot ?? process.cwd(), o.policy, () => ({ comfyBaseUrl: loadSettings(dataRoot).comfy.url }));
   const app = Fastify({ logger: o.logger ?? false, bodyLimit: 8 * 1024 * 1024 });
 
   // local-only guard: reject foreign Host (DNS rebinding) and foreign Origin on any request
@@ -102,6 +104,8 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
     const node = run.nodes!.find(n => n.nodeId === b.nodeId); if (!node) throw notFound("node run", `${id}/${b.nodeId}`);
     if (node.status !== "waiting_approval") throw conflict("INVALID_TRANSITION", `node ${b.nodeId} is ${node.status}, not waiting_approval`);
     if (node.artifactHash !== b.artifactHash) throw conflict("STALE_APPROVAL", "artifact hash does not match the artifact currently awaiting approval; review the current artifact", { currentArtifactHash: node.artifactHash });
+    // an approval only counts for the graph it reviewed: any param/edge change since this run (layout-only moves excluded by graphHash) makes it stale
+    if (b.decision === "approve" && run.graphHash) { const cur = service.validate(run.workflowId).graphHash; if (cur && cur !== run.graphHash) throw conflict("STALE_APPROVAL", "the workflow changed after this run started; the approval would not match what you reviewed. Start a new run and review again.", { runGraphHash: run.graphHash, currentGraphHash: cur }); }
     store.addApproval(id, b.nodeId, b.artifactHash, b.decision, b.actor);
     const continuedRunId = queue.continueRun(id);
     return reply.status(202).send({ runId: id, nodeId: b.nodeId, decision: b.decision, continuedRunId });
@@ -126,19 +130,30 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
   };
   app.get("/api/assets/:sha/content", assetHandler);
 
+  // ---- engines (all local and free; no secrets are stored or returned) ----
+  app.get("/api/providers", async () => ({ providers: await providerStatuses(loadSettings(dataRoot)), settings: loadSettings(dataRoot) }));
+  app.put("/api/providers/settings", async (req) => { const cur = loadSettings(dataRoot); const b: any = req.body ?? {}; const next = parse(Settings, { comfy: { ...cur.comfy, ...(b.comfy ?? {}) }, ollama: { ...cur.ollama, ...(b.ollama ?? {}) } }); return saveSettings(dataRoot, next); });
+
   // ---- creator ----
   const CreatorOpts = z.object({ finalScale: z.number().min(0.25).max(1).optional(), previewScale: z.number().min(0.25).max(1).optional(), openingSeconds: z.number().min(2).max(15).optional() }).strict();
   app.post("/api/creator/projects", async (req, reply) => {
-    const body: any = req.body ?? {}; const brief = body.brief ?? body; const opts = body.options ? parse(CreatorOpts, body.options) : {};
+    const body: any = req.body ?? {}; let brief = body.brief ?? body; const opts: CreatorOptions = body.options ? parse(CreatorOpts, body.options) : {};
+    if (body.scriptEngine === "ollama" && !brief.script) { // local AI script; explicit failure, never a silent fallback to the offline draft
+      const st = loadSettings(dataRoot); const model = String(body.ollamaModel || st.ollama.model || "");
+      try { const script = await generateScript({ url: st.ollama.url, model, title: String(brief.title ?? ""), idea: String(brief.idea ?? ""), language: brief.language === "ms" ? "ms" : "en", durationSeconds: Number(brief.durationSeconds) });
+        brief = { ...brief, script }; opts.scriptSource = `ollama:${model}`; }
+      catch (e) { if (e instanceof OllamaError) throw new ApiError(e.code === "NO_MODEL" ? 422 : 502, "SCRIPT_ENGINE_FAILED", e.message, { engine: "ollama", reason: e.code }); throw e; }
+    }
     const { projectId, workflowId, revision, heuristic, workflow } = service.createCreatorProject(brief, opts);
     return reply.status(201).send({ projectId, workflowId, revision, heuristic, nodeCount: workflow.nodes.length, openInStudio: `/studio/${workflowId}` });
   });
   app.get("/api/creator/projects/:id", async (req) => service.getCreatorProject((req.params as any).id));
+  app.post("/api/creator/projects/:id/scenes", async (req) => service.editCreatorScenes((req.params as any).id, req.body ?? {}));
   app.patch("/api/creator/projects/:id", async (req) => { const b: any = req.body ?? {}; return service.updateCreatorProject((req.params as any).id, b.brief, parse(z.number().int().min(1), b.expectedRevision)); });
 
   // ---- publishing (dry-run by default; see docs/spec/PUBLISHING.md) ----
   const live = process.env.STORYFORGE_PUBLISH_LIVE === "1";
-  const publishing = o.publishing?.service ?? new PublishingService(o.publishing?.provider ?? new ZernioProvider({ liveWrites: live }), { dataRoot, liveWrites: live });
+  const publishing = o.publishing?.service ?? new PublishingService(o.publishing?.provider ?? createZernioProvider({ liveWrites: live }), { dataRoot, liveWrites: live });
   registerPublishingRoutes(app, { service: publishing });
 
   // ---- static web UI (if built) ----

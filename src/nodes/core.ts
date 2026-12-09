@@ -5,7 +5,7 @@ import type { NodeDefinition, ExecContext } from "../runtime/types.js";
 import { Script, type AssetRef } from "../schema/index.js";
 import { getStyle, getRenderer } from "../renderer/styles.js"; import { ensureFonts, drawCaption } from "../renderer/common.js";
 import type { StyleSpec } from "../renderer/types.js";
-import { rawEncoder, run, ffprobe, fullDecode } from "../renderer/ffmpeg.js";
+import { rawEncoder, run, ffprobe, fullDecode } from "../renderer/ffmpeg.js"; import { drawStill, loadImage } from "../renderer/stills.js";
 import { buildTimeline, trimTimeline, toSrt, type Timeline } from "./timeline.js";
 
 const caps = (o: Partial<NodeDefinition["capabilities"]> = {}) => ({ cpu: true, gpu: false, network: false, paid: false, mutates: false, cacheable: true, ...o });
@@ -39,19 +39,21 @@ registerNode({ type: "core.timeline_opening", version: 1, label: "Opening Cut", 
 function drawFrame(style: StyleSpec, renderer: NonNullable<ReturnType<typeof getRenderer>>, scene: any, lf: number, c: any) {
   renderer.drawScene(c, style, scene, lf); drawCaption(c, style, scene, lf);
 }
-registerNode({ type: "core.storyboard", version: 1, label: "Storyboard Render", category: "Visual", description: "Renders three stills (first, most complex, quietest scene) for look approval.",
-  inputs: [{ key: "timeline", type: "TIMELINE", required: true }, { key: "style", type: "STYLE", required: true }], outputs: [{ key: "boards", type: "STORYBOARD" }], paramsSchema: z.object({}), capabilities: caps(),
-  fingerprint: () => "sb1",
+registerNode({ type: "core.storyboard", version: 1, label: "Storyboard Render", category: "Visual", description: "Renders one still per scene (up to 12, evenly spaced beyond that) for look approval.",
+  inputs: [{ key: "timeline", type: "TIMELINE", required: true }, { key: "style", type: "STYLE", required: true }, { key: "stills", type: "IMAGE_LIST" }], outputs: [{ key: "boards", type: "STORYBOARD" }], paramsSchema: z.object({}), capabilities: caps(),
+  fingerprint: () => "sb2",
   async execute(ctx, i, _p) {
     ensureFonts(); const tl = i.timeline as Timeline, style = i.style as StyleSpec, r = getRenderer(style.rendererKey)!;
-    const picks = [0, Math.floor(tl.scenes.length / 2), tl.scenes.length - 1]; const boards: AssetRef[] = [];
+    const n = tl.scenes.length; const picks = n <= 12 ? tl.scenes.map((_, k) => k) : Array.from({ length: 12 }, (_, k) => Math.round((k * (n - 1)) / 11)); const boards: AssetRef[] = [];
+    const stills = i.stills as AssetRef[] | undefined;
     for (const idx of picks) { const s = tl.scenes[idx]; const dur = s.end - s.start; const cv = createCanvas(540, 960); const c = cv.getContext("2d"); c.scale(0.5, 0.5);
-      drawFrame(style, r, { index: idx, count: tl.scenes.length, motif: s.motif, startFrame: 0, endFrame: dur, seed: s.seed, captions: s.captions.map(x => ({ startFrame: x.start, endFrame: x.end, text: x.text })) }, Math.floor(dur * 0.6), c);
+      const sc = { index: idx, count: tl.scenes.length, motif: s.motif, startFrame: 0, endFrame: dur, seed: s.seed, captions: s.captions.map(x => ({ startFrame: x.start, endFrame: x.end, text: x.text })) };
+      if (stills?.[idx]) { drawStill(c, await loadImage(fs.readFileSync(ctx.absPath(stills[idx]))), Math.floor(dur * 0.6), dur, s.seed); drawCaption(c, style, sc, Math.floor(dur * 0.6)); } else drawFrame(style, r, sc, Math.floor(dur * 0.6), c);
       boards.push(await ctx.storeBuffer(cv.toBuffer("image/png"), { mime: "image/png", ext: "png", meta: { scene: s.id, motif: s.motif } })); }
     return { boards }; } });
 
 registerNode({ type: "core.render_scenes", version: 1, label: "Render Scenes", category: "Timeline", description: "Renders each scene to an H.264 segment with per-scene content-hash caching (partial re-render).",
-  inputs: [{ key: "timeline", type: "TIMELINE", required: true }, { key: "style", type: "STYLE", required: true }, { key: "gate", type: "APPROVAL", multiple: true }],
+  inputs: [{ key: "timeline", type: "TIMELINE", required: true }, { key: "style", type: "STYLE", required: true }, { key: "gate", type: "APPROVAL", multiple: true }, { key: "stills", type: "IMAGE_LIST" }],
   outputs: [{ key: "segments", type: "SCENE_LIST" }], paramsSchema: z.object({ scale: z.number().min(0.25).max(1).default(1), crf: z.number().int().min(14).max(30).default(20), final: z.boolean().default(false) }), capabilities: caps(), heavy: true,
   fingerprint: () => "rs1",
   async execute(ctx, i, p) {
@@ -63,13 +65,14 @@ registerNode({ type: "core.render_scenes", version: 1, label: "Render Scenes", c
     for (let si = 0; si < tl.scenes.length; si++) {
       const s = tl.scenes[si], dur = s.end - s.start;
       const scene = { index: si, count: tl.scenes.length, motif: s.motif, startFrame: 0, endFrame: dur, seed: s.seed, captions: s.captions.map(x => ({ startFrame: x.start, endFrame: x.end, text: x.text })) };
-      const key = sha(stable({ rv: r.version, style, scene: { ...scene, index: undefined, count: undefined }, W, H, fps: tl.fps, crf: p.crf }));
+      const still = (i.stills as AssetRef[] | undefined)?.[si]; // AI image as background (captions still burned in); key only changes when a still is present
+      const key = sha(stable({ rv: r.version, style, scene: { ...scene, index: undefined, count: undefined }, W, H, fps: tl.fps, crf: p.crf, ...(still ? { still: still.sha256 } : {}) }));
       const file = path.join(cacheDir, `${key}.mp4`);
       if (fs.existsSync(file) && fs.statSync(file).size > 1000) { reuse.push(true); ctx.log(`scene ${s.id}: segment cache hit`); }
       else {
         reuse.push(false); const tmpOut = `${file}.${process.pid}.tmp.mp4`; const enc = rawEncoder(tmpOut, W, H, tl.fps, p.crf, ctx.signal);
-        const cv = createCanvas(W, H), c = cv.getContext("2d"); const t0 = Date.now();
-        try { for (let f = 0; f < dur; f++) { if (ctx.signal.aborted) { enc.abort(); throw new Error("cancelled"); } c.save(); c.scale(W / 1080, H / 1920); drawFrame(style, r, scene, f, c); c.restore(); await enc.write(Buffer.from(cv.data())); if (f % 15 === 0) ctx.progress((framesDone + f) / tl.totalFrames, `scene ${s.id} frame ${f}/${dur}`); }
+        const cv = createCanvas(W, H), c = cv.getContext("2d"); const t0 = Date.now(); const img = still ? await loadImage(fs.readFileSync(ctx.absPath(still))) : undefined;
+        try { for (let f = 0; f < dur; f++) { if (ctx.signal.aborted) { enc.abort(); throw new Error("cancelled"); } c.save(); c.scale(W / 1080, H / 1920); if (img) { drawStill(c, img, f, dur, s.seed); drawCaption(c, style, scene, f); } else drawFrame(style, r, scene, f, c); c.restore(); await enc.write(Buffer.from(cv.data())); if (f % 15 === 0) ctx.progress((framesDone + f) / tl.totalFrames, `scene ${s.id} frame ${f}/${dur}`); }
           await enc.end(); } catch (e) { try { fs.unlinkSync(tmpOut); } catch {} throw e; }
         fs.renameSync(tmpOut, file); ctx.log(`scene ${s.id}: rendered ${dur} frames in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
       }

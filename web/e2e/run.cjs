@@ -29,6 +29,25 @@ async function startApi() {
     const J = async (m, u, body) => { const r = await page.request.fetch(base + u, { method: m, data: body, headers: { "content-type": "application/json" } }); let j; try { j = await r.json(); } catch {} return { status: r.status(), body: j }; };
     let projectId, workflowId, runIds = [];
 
+    await step("shell: empty dashboard, sidebar collapse persists, log panel", async () => {
+      await page.goto(base + "/"); await page.getByTestId("dashboard").waitFor();
+      await page.getByText("No videos yet").waitFor(); await shot("00-dashboard-empty");
+      const w0 = (await page.locator(".sidebar").boundingBox()).width; await page.getByTestId("sidebar-toggle").click();
+      await page.waitForFunction(w => document.querySelector(".sidebar").getBoundingClientRect().width < w - 100, w0, { timeout: 3000 });
+      await page.reload(); await page.getByTestId("dashboard").waitFor();
+      assert((await page.locator(".sidebar").boundingBox()).width < 80, "collapsed state persists across reload");
+      await page.getByTestId("sidebar-toggle").click(); await page.getByTestId("nav-log").click(); await page.getByTestId("diag-panel").waitFor(); await page.getByTestId("nav-log").click();
+    });
+    await step("engines: status page is honest; Creator offers local AI only when the engine is ready", async () => {
+      await page.getByTestId("nav-engines").click(); await page.getByTestId("engines").waitFor(); await page.getByTestId("engine-ffmpeg").waitFor();
+      assert((await page.getByTestId("engine-ffmpeg").getAttribute("data-state")) === "ready", "ffmpeg ready");
+      for (const id of ["comfyui", "ollama", "tts"]) assert(["ready", "needs_setup", "unavailable"].includes(await page.getByTestId(`engine-${id}`).getAttribute("data-state")), id + " has a state");
+      await page.getByText("100% free and local").waitFor(); await shot("00e-engines");
+      const comfyState = await page.getByTestId("engine-comfyui").getAttribute("data-state"); await page.goto(base + "/creator");
+      const opt = page.getByLabel("Visuals").locator('option[value="comfyui"]'); await opt.waitFor({ state: "attached" });
+      await page.waitForFunction(st => document.querySelector('option[value="comfyui"]').disabled === (st !== "ready"), comfyState, { timeout: 5000 }); // follows ComfyUI state once engines load
+      assert((await page.getByLabel("Visuals").inputValue()) === "procedural", "procedural is the default");
+    });
     await step("creator: create low-res project", async () => {
       await page.goto(base + "/creator"); await page.getByLabel("Title").fill("Last Lantern");
       await page.getByLabel("Idea").fill("A fox finds a glowing lantern in a dark forest and must choose whether to keep it.");
@@ -98,6 +117,28 @@ async function startApi() {
     });
 
     let wid;
+    await step("shell: dashboard lists the project; creator shows preview stage and inspector", async () => {
+      await page.getByTestId("nav-dashboard").click(); await page.getByTestId("project-card").first().waitFor();
+      assert((await page.getByTestId("project-card").count()) === 1, "one project card"); await shot("00b-dashboard-project");
+      await page.getByTestId("project-card").first().click(); await page.waitForURL(/\/creator\/proj_/);
+      await page.getByTestId("inspector").waitFor(); await page.getByTestId("scene-card").first().getByRole("button", { name: /Select scene 1/ }).click(); await page.getByText(/^Scene 1$/).waitFor(); await shot("00c-creator-three-panel");
+    });
+    await step("editor: edit words, trim, reorder, regenerate, undo, autosave, safe zones", async () => {
+      const script = async () => { const cp = (await J("GET", `/api/creator/projects/${projectId}`)).body; return { cp, sc: cp.workflow.nodes.find(n => n.id === "script").params.script.scenes }; };
+      const saved = () => page.waitForFunction(() => document.querySelector("[data-testid=ed-save-state]")?.getAttribute("data-state") === "saved", null, { timeout: 8000 });
+      const r0 = (await script()).cp.workflow.revision; const ids0 = (await script()).sc.map(x => x.id);
+      await page.getByLabel("Narration").fill("Edited by the e2e test."); await saved();
+      let st = await script(); assert(st.sc[0].narration === "Edited by the e2e test.", "narration saved to the graph"); assert(st.cp.workflow.revision > r0, "edit made a new revision"); assert(st.cp.customized === false, "creator edits do not flag the graph customized");
+      await page.getByTestId("stale-banner").waitFor({ timeout: 8000 });
+      await page.getByTestId("scene-right").first().click(); await saved(); st = await script(); assert(st.sc[1].id === ids0[0] && st.sc[0].id === ids0[1], "reorder saved");
+      await page.getByTestId("ed-undo").click(); await saved(); st = await script(); assert(st.sc.map(x => x.id).join() === ids0.join(), "undo restores order");
+      await page.getByTestId("ed-redo").click(); await saved(); st = await script(); assert(st.sc[0].id === ids0[1], "redo re-applies order"); await page.getByTestId("ed-undo").click(); await saved();
+      const f0 = (await script()).sc[0].targetFrames; await page.getByTestId("trim-handle").first().focus(); for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight"); await saved();
+      st = await script(); assert(st.sc[0].targetFrames === f0 + 15, "trim saved " + st.sc[0].targetFrames); assert(st.sc.reduce((a, x) => a + x.targetFrames, 0) === st.cp.workflow.nodes.find(n => n.id === "script").params.script.totalFrames, "totalFrames consistent");
+      await page.getByTestId("regen-scene").click(); await saved(); st = await script(); assert(st.sc[0].variant === 1, "regenerate bumps only this scene's variant"); assert(st.sc.slice(1).every(x => !x.variant), "other scenes untouched");
+      await page.getByTestId("ed-safe").check(); await page.getByTestId("safe-zones").waitFor(); await shot("00d-editor-safe-zones");
+      const bad = await page.request.fetch(`${base}/api/creator/projects/${projectId}/scenes`, { method: "POST", data: { expectedRevision: 1, ops: [{ op: "audio", volume: 0.5 }] }, headers: { "content-type": "application/json" } }); assert(bad.status() === 409, "stale revision rejected");
+    });
     await step("studio: add, connect with type check, autosave, undo", async () => {
       const w = await J("POST", "/api/workflows", { schemaVersion: 1, id: "wf_e2e_blank", revision: 1, name: "E2E blank", nodes: [], edges: [], outputs: [] }); assert(w.status === 201, "create wf"); wid = w.body.id;
       await page.goto(`${base}/studio/${wid}`); await page.getByTestId("add-core.style_preset").waitFor();
@@ -111,8 +152,8 @@ async function startApi() {
       assert((await page.locator(".react-flow__edge").count()) === 0, "STYLE->SCRIPT refused");
       await drag("h-style_preset_1-out-style", "h-scene_timeline_1-in-style"); await page.locator(".react-flow__edge").first().waitFor();
       assert((await page.locator(".react-flow__edge").count()) === 1, "STYLE->STYLE connected");
-      await page.waitForFunction(() => /saved r\d+/.test(document.querySelector('[data-testid=save-state]').textContent), null, { timeout: 8000 });
-      let saved = (await J("GET", `/api/workflows/${wid}`)).body; assert(saved.nodes.length === 2 && saved.edges.length === 1 && saved.revision > 1, "autosaved to server: " + JSON.stringify({ n: saved.nodes.length, e: saved.edges.length, r: saved.revision }));
+      let saved = (await J("GET", `/api/workflows/${wid}`)).body; for (let i = 0; i < 80 && saved.edges.length < 1; i++) { await page.waitForTimeout(100); saved = (await J("GET", `/api/workflows/${wid}`)).body; } // poll: the label can still read "saved" before the debounce fires
+       assert(saved.nodes.length === 2 && saved.edges.length === 1 && saved.revision > 1, "autosaved to server: " + JSON.stringify({ n: saved.nodes.length, e: saved.edges.length, r: saved.revision }));
       // edit a param in the inspector
       await page.getByTestId("node-style_preset_1").click(); await page.getByLabel("styleId").fill("SF02");
       await page.waitForFunction(() => /saved r\d+/.test(document.querySelector('[data-testid=save-state]').textContent), null, { timeout: 8000 });
