@@ -3,6 +3,7 @@ import { z } from "zod";
 import { RunStore, validateWorkflow, graphHash, collectAssets, listNodes, getNode, safeJoin, type Issue } from "../runtime/index.js";
 import { Workflow, type AssetRef } from "../schema/index.js";
 import { compileCreatorWorkflow, CreatorBrief, type CreatorOptions } from "../creator/template.js";
+import { applySceneOps, SceneEdit, SceneEditError } from "../creator/edit.js";
 import { ApiError, conflict, invalid, notFound } from "./errors.js";
 import { sanitizeWorkflow, WORKFLOW_TOP_KEYS } from "./sanitize.js";
 import { zodToJsonSchema } from "./jsonschema.js";
@@ -128,6 +129,21 @@ export class StudioService {
     const wf = compileCreatorWorkflow(b.data, { ...(old.opts ?? {}), id: cur.id }); wf.revision = cur.revision + 1;
     this.persist(wf, false); this.store.db.prepare("UPDATE creator_project SET brief=? WHERE id=?").run(JSON.stringify({ ...b.data, script: undefined, opts: old.opts }), pid);
     return { projectId: pid, workflowId: wf.id, revision: wf.revision, heuristic: wf.meta.heuristic };
+  }
+  /**
+   * Creator-mode scene edits (narration, trim, order, regenerate, audio level). Only the script node and ambient bed params change, so
+   * this does NOT flag the graph as customized; the revision bump alone makes earlier approvals stale. Same optimistic revision check as PATCH.
+   */
+  editCreatorScenes(pid: string, rawBody: unknown) {
+    const p: any = this.store.db.prepare("SELECT * FROM creator_project WHERE id=?").get(pid); if (!p) throw notFound("creator project", pid);
+    const b = SceneEdit.safeParse(rawBody); if (!b.success) throw invalid("invalid scene edit", { issues: b.error.issues.map(i => ({ path: i.path.join("."), message: i.message })) });
+    const cur = this.getWorkflow(p.workflow_id);
+    if (b.data.expectedRevision !== cur.revision) throw conflict("STALE_REVISION", `workflow is at revision ${cur.revision}, you edited revision ${b.data.expectedRevision}; reload and re-apply`, { currentRevision: cur.revision, expectedRevision: b.data.expectedRevision });
+    let edited; try { edited = applySceneOps(cur as Workflow, b.data.ops); } catch (e) { if (e instanceof SceneEditError) throw (e.code === "NO_SCRIPT_NODE" ? conflict("CUSTOMIZED_WORKFLOW", e.message) : invalid(e.message, { code: e.code })); throw e; }
+    const next = this.parseStored({ ...edited, id: cur.id, revision: cur.revision + 1, customized: cur.customized }, cur.id); next.revision = cur.revision + 1;
+    const v = validateWorkflow(next); if (!v.ok) throw invalid("edited graph failed validation", { issues: v.issues });
+    this.persist(next, false);
+    return { projectId: pid, workflowId: next.id, revision: next.revision, workflow: next, issues: v.issues };
   }
   getCreatorProject(pid: string) {
     const p: any = this.store.db.prepare("SELECT * FROM creator_project WHERE id=?").get(pid); if (!p) throw notFound("creator project", pid);

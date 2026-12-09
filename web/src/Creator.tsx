@@ -4,6 +4,7 @@ import { AssetView, Badge } from "./shared";
 import type { Nav } from "./App";
 import { Splitter, usePanelSize } from "./Panels";
 import { explain, useNotify } from "./notify";
+import { AudioProps, EditorBar, SceneProps, Storyboard, Timeline, useSceneDraft, type SceneDraftApi } from "./Editor";
 
 const GATES = [
   { node: "approve_script", title: "1. Script", blurb: "Narration and scene beats" },
@@ -64,7 +65,7 @@ export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
 
 function Project({ id, nav, rightW, setRightW }: { id: string; nav: Nav; rightW: number; setRightW: (n: number) => void }) {
   const { fail } = useNotify();
-  const [scenes, setScenes] = useState<any[]>([]); const [frames, setFrames] = useState<AssetRef[]>([]); const [sel, setSel] = useState<string | null>(null);
+  const [frames, setFrames] = useState<AssetRef[]>([]); const [sel, setSel] = useState<string | null>(null); const [safe, setSafe] = useState(false);
   const [p, setP] = useState<CreatorProject | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -76,6 +77,7 @@ function Project({ id, nav, rightW, setRightW }: { id: string; nav: Nav; rightW:
   const nodeRuns = useMemo(() => new Map((run?.nodes ?? []).map(n => [n.nodeId, n])), [run]);
   const pending = useMemo(() => new Map((p?.pendingApprovals ?? []).map(a => [a.nodeId, a])), [p]);
   const stale = !!(run && wf && run.revision !== wf.revision);
+  const ed = useSceneDraft(id, wf ?? null, refresh); const framesFresh = !stale;
   const active = !!run && !TERMINAL.has(run.status) && run.status !== "waiting_approval";
   useEffect(() => {
     if (!run) return;
@@ -94,10 +96,8 @@ function Project({ id, nav, rightW, setRightW }: { id: string; nav: Nav; rightW:
     catch (e) { fail(e, "approve"); await refresh(); }
     finally { setBusy(false); }
   };
-  const scriptNode = upstreamOf("approve_script"), lookNode = upstreamOf("approve_look");
-  const scriptDone = !!run && !!scriptNode && isDone(nodeRuns.get(scriptNode)?.status);
+  const lookNode = upstreamOf("approve_look");
   const lookDone = !!run && !!lookNode && isDone(nodeRuns.get(lookNode)?.status);
-  useEffect(() => { if (run && scriptNode && scriptDone) api.nodeDetail(run.id, scriptNode).then(d => setScenes((d.outputs as any)?.script?.scenes ?? [])).catch(() => {}); }, [run?.id, scriptNode, scriptDone]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (run && lookNode && lookDone) api.nodeDetail(run.id, lookNode).then(d => setFrames(d.assets ?? [])).catch(() => {}); }, [run?.id, lookNode, lookDone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!p || !wf) return <div className="muted">{err ?? "Loading project..."}</div>;
@@ -126,7 +126,7 @@ function Project({ id, nav, rightW, setRightW }: { id: string; nav: Nav; rightW:
 
       <div className="stage" aria-label="Video preview">
         {previewAsset
-          ? <div data-testid={final ? "final-video" : undefined}><AssetView asset={previewAsset} label={final ? "final export" : "preview (not final)"} /><div className="muted" style={{ marginTop: 6 }}>{final ? "Served with HTTP Range, so you can seek without downloading the whole file." : "Preview only. Nothing is published until the export is approved."}</div></div>
+          ? <div data-testid={final ? "final-video" : undefined}><AssetView asset={previewAsset} label={final ? (stale ? "final export, OUTDATED: edited since this render" : "final export") : "preview (not final)"} safeZone={safe} /><div className="muted" style={{ marginTop: 6 }}>{final ? "Served with HTTP Range, so you can seek without downloading the whole file." : "Preview only. Nothing is published until the export is approved."}</div></div>
           : <div className="stage-empty" role="status"><div className="phone" aria-hidden><span>9:16</span></div><div><b>{!run ? "Nothing rendered yet" : active ? "Rendering…" : waitingGate ? `Waiting for you: ${waitingGate.title.replace(/^\d\. /, "")}` : "No video yet"}</b><div className="muted">{!run ? "Press Start to generate your script and storyboard." : "Your video appears here as soon as it is ready."}</div></div></div>}
       </div>
 
@@ -134,6 +134,14 @@ function Project({ id, nav, rightW, setRightW }: { id: string; nav: Nav; rightW:
         <button className="primary" onClick={start} disabled={busy || active || (run?.status === "waiting_approval" && !stale)} data-testid="start-run">{!run ? "Start" : run.status === "succeeded" ? "Run again" : run.status === "waiting_approval" ? (stale ? "Start new run" : "Waiting for your approval") : active ? "Running..." : "Restart"}</button>
         {active && <span className="muted">Rendering on CPU. Opening and full renders take the longest.</span>}
       </div>
+
+      {ed.editable ? (
+        <section className="card editor" aria-label="Edit video" data-testid="editor">
+          <EditorBar api={ed} stale={!!run && run.status !== "failed"} safe={safe} setSafe={setSafe} />
+          <Storyboard a={ed} frames={frames} framesFresh={framesFresh} sel={sel} setSel={setSel} />
+          <Timeline a={ed} sel={sel} setSel={setSel} />
+        </section>
+      ) : <div className="banner warn" style={{ borderRadius: 6, marginBottom: 10 }}>Scene editing is unavailable because the script step was replaced in Node Studio. Edit it there.</div>}
 
       <div className="gates" role="list" aria-label="Approval gates">
         {GATES.map(g => {
@@ -158,34 +166,28 @@ function Project({ id, nav, rightW, setRightW }: { id: string; nav: Nav; rightW:
       {p.artifacts.length > 0 && <details className="card"><summary>All artifacts ({p.artifacts.length})</summary><table className="t"><tbody>{p.artifacts.map((a, i) => <tr key={i}><td className="mono">{a.nodeId}</td><td>{a.asset.mime}</td><td className="mono">{a.asset.sha256.slice(0, 12)}</td><td><a href={`/api/assets/${a.asset.sha256}/content`} target="_blank" rel="noreferrer">open</a></td></tr>)}</tbody></table></details>}
     </div>
     <Splitter size={rightW} set={setRightW} side="right" label="Resize inspector" min={240} max={520} />
-    <Inspector scenes={scenes} frames={frames} sel={sel} setSel={setSel} wf={wf} run={run} gates={GATES.map(g => ({ ...g, state: pending.has(g.node) ? "needs review" : isDone(nodeRuns.get(g.node)?.status) ? "approved" : "not reached" }))} nav={nav} />
+    <Inspector ed={ed} frames={frames} framesFresh={framesFresh} sel={sel} setSel={setSel} wf={wf} run={run} gates={GATES.map(g => ({ ...g, state: pending.has(g.node) ? "needs review" : isDone(nodeRuns.get(g.node)?.status) ? "approved" : "not reached" }))} nav={nav} />
     </>
   );
 }
 
-/** Context-sensitive properties: the selected scene when one is chosen, otherwise the project. Read-only until Phase 2 adds editing. */
-function Inspector({ scenes, frames, sel, setSel, wf, run, gates, nav }: { scenes: any[]; frames: AssetRef[]; sel: string | null; setSel: (s: string | null) => void; wf: CreatorProject["workflow"]; run: RunLike; gates: { node: string; title: string; state: string }[]; nav: Nav }) {
-  const scene = scenes.find(s => s.id === sel);
-  const frame = scene ? frames.find(f => String(f.meta?.scene ?? "") === String(scene.id) || String(f.meta?.scene ?? "") === String(scene.order)) : undefined;
+/** Context-sensitive properties: the selected scene when one is chosen, otherwise the project. */
+function Inspector({ ed, frames, framesFresh, sel, setSel, wf, run, gates, nav }: { ed: SceneDraftApi; frames: AssetRef[]; framesFresh: boolean; sel: string | null; setSel: (s: string | null) => void; wf: CreatorProject["workflow"]; run: RunLike; gates: { node: string; title: string; state: string }[]; nav: Nav }) {
+  const scene = ed.draft.scenes.find(s => s.id === sel);
   const meta: any = wf.meta ?? {};
   return (
     <aside className="inspector" aria-label="Properties" data-testid="inspector">
-      <div className="row"><h3 style={{ margin: 0 }} className="grow">{scene ? `Scene ${scene.order + 1}` : "Project"}</h3>{scene && <button className="ghost" onClick={() => setSel(null)}>Back to project</button>}</div>
-      {scene ? <>
-        {frame ? <AssetView asset={frame} label="storyboard frame" /> : <div className="muted" style={{ margin: "8px 0" }}>No storyboard frame yet. It appears after the Look step.</div>}
-        <div className="lbl" style={{ marginTop: 10 }}>Narration</div><p style={{ marginTop: 4 }}>{scene.narration}</p>
-        <div className="lbl">Length</div><p style={{ marginTop: 4 }} className="mono">{scene.targetFrames} frames</p>
-        <div className="muted">Editing scenes arrives with the production editor. For now, change the script in Node Studio.</div>
-      </> : <>
+      {scene && ed.editable ? <SceneProps a={ed} id={scene.id} frame={frames.find(f => String(f.meta?.scene ?? "") === scene.id)} framesFresh={framesFresh} onClose={() => setSel(null)} /> : <>
+        <h3 style={{ margin: 0 }}>Project</h3>
         <table className="t"><tbody>
-          <tr><td className="muted">Style</td><td>{meta.styleId}</td></tr><tr><td className="muted">Length</td><td>{meta.durationSeconds}s</td></tr>
+          <tr><td className="muted">Style</td><td>{meta.styleId}</td></tr><tr><td className="muted">Length</td><td>{(ed.draft.scenes.reduce((a, s) => a + s.targetFrames, 0) / ed.fps).toFixed(1)}s</td></tr>
           <tr><td className="muted">Language</td><td>{meta.language}</td></tr><tr><td className="muted">Graph revision</td><td>{wf.revision}</td></tr>
           {run && <tr><td className="muted">Run</td><td className="mono">{run.id}</td></tr>}
         </tbody></table>
+        {ed.editable && <div style={{ marginTop: 12 }}><AudioProps a={ed} /></div>}
         <h4 className="lbl" style={{ marginTop: 14 }}>Approval steps</h4>
         <ul className="gatelist">{gates.map(g => <li key={g.node}><span className="grow">{g.title}</span><Badge status={g.state === "needs review" ? "waiting_approval" : g.state === "approved" ? "succeeded" : "queued"}>{g.state}</Badge></li>)}</ul>
-        <h4 className="lbl" style={{ marginTop: 14 }}>Scenes</h4>
-        {scenes.length === 0 ? <div className="muted">Scenes appear once the script step has run.</div> : <ul className="scenelist">{scenes.map(s => <li key={s.id}><button className="ghost" onClick={() => setSel(s.id)}><b>{s.order + 1}</b> {String(s.narration).slice(0, 60)}{String(s.narration).length > 60 ? "…" : ""}</button></li>)}</ul>}
+        <div className="muted" style={{ marginTop: 10 }}>Select a scene in the storyboard or timeline to edit its words, length and look.</div>
         <button style={{ marginTop: 14 }} onClick={() => nav("studio", wf.id)}>Edit graph in Node Studio</button>
       </>}
     </aside>

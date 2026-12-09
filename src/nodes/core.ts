@@ -39,12 +39,12 @@ registerNode({ type: "core.timeline_opening", version: 1, label: "Opening Cut", 
 function drawFrame(style: StyleSpec, renderer: NonNullable<ReturnType<typeof getRenderer>>, scene: any, lf: number, c: any) {
   renderer.drawScene(c, style, scene, lf); drawCaption(c, style, scene, lf);
 }
-registerNode({ type: "core.storyboard", version: 1, label: "Storyboard Render", category: "Visual", description: "Renders three stills (first, most complex, quietest scene) for look approval.",
+registerNode({ type: "core.storyboard", version: 1, label: "Storyboard Render", category: "Visual", description: "Renders one still per scene (up to 12, evenly spaced beyond that) for look approval.",
   inputs: [{ key: "timeline", type: "TIMELINE", required: true }, { key: "style", type: "STYLE", required: true }], outputs: [{ key: "boards", type: "STORYBOARD" }], paramsSchema: z.object({}), capabilities: caps(),
-  fingerprint: () => "sb1",
+  fingerprint: () => "sb2",
   async execute(ctx, i, _p) {
     ensureFonts(); const tl = i.timeline as Timeline, style = i.style as StyleSpec, r = getRenderer(style.rendererKey)!;
-    const picks = [0, Math.floor(tl.scenes.length / 2), tl.scenes.length - 1]; const boards: AssetRef[] = [];
+    const n = tl.scenes.length; const picks = n <= 12 ? tl.scenes.map((_, k) => k) : Array.from({ length: 12 }, (_, k) => Math.round((k * (n - 1)) / 11)); const boards: AssetRef[] = [];
     for (const idx of picks) { const s = tl.scenes[idx]; const dur = s.end - s.start; const cv = createCanvas(540, 960); const c = cv.getContext("2d"); c.scale(0.5, 0.5);
       drawFrame(style, r, { index: idx, count: tl.scenes.length, motif: s.motif, startFrame: 0, endFrame: dur, seed: s.seed, captions: s.captions.map(x => ({ startFrame: x.start, endFrame: x.end, text: x.text })) }, Math.floor(dur * 0.6), c);
       boards.push(await ctx.storeBuffer(cv.toBuffer("image/png"), { mime: "image/png", ext: "png", meta: { scene: s.id, motif: s.motif } })); }

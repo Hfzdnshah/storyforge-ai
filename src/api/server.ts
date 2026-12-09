@@ -102,6 +102,8 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
     const node = run.nodes!.find(n => n.nodeId === b.nodeId); if (!node) throw notFound("node run", `${id}/${b.nodeId}`);
     if (node.status !== "waiting_approval") throw conflict("INVALID_TRANSITION", `node ${b.nodeId} is ${node.status}, not waiting_approval`);
     if (node.artifactHash !== b.artifactHash) throw conflict("STALE_APPROVAL", "artifact hash does not match the artifact currently awaiting approval; review the current artifact", { currentArtifactHash: node.artifactHash });
+    // an approval only counts for the graph it reviewed: any param/edge change since this run (layout-only moves excluded by graphHash) makes it stale
+    if (b.decision === "approve" && run.graphHash) { const cur = service.validate(run.workflowId).graphHash; if (cur && cur !== run.graphHash) throw conflict("STALE_APPROVAL", "the workflow changed after this run started; the approval would not match what you reviewed. Start a new run and review again.", { runGraphHash: run.graphHash, currentGraphHash: cur }); }
     store.addApproval(id, b.nodeId, b.artifactHash, b.decision, b.actor);
     const continuedRunId = queue.continueRun(id);
     return reply.status(202).send({ runId: id, nodeId: b.nodeId, decision: b.decision, continuedRunId });
@@ -134,6 +136,7 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
     return reply.status(201).send({ projectId, workflowId, revision, heuristic, nodeCount: workflow.nodes.length, openInStudio: `/studio/${workflowId}` });
   });
   app.get("/api/creator/projects/:id", async (req) => service.getCreatorProject((req.params as any).id));
+  app.post("/api/creator/projects/:id/scenes", async (req) => service.editCreatorScenes((req.params as any).id, req.body ?? {}));
   app.patch("/api/creator/projects/:id", async (req) => { const b: any = req.body ?? {}; return service.updateCreatorProject((req.params as any).id, b.brief, parse(z.number().int().min(1), b.expectedRevision)); });
 
   // ---- publishing (dry-run by default; see docs/spec/PUBLISHING.md) ----

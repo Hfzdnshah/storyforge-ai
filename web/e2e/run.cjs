@@ -111,7 +111,23 @@ async function startApi() {
       await page.getByTestId("nav-dashboard").click(); await page.getByTestId("project-card").first().waitFor();
       assert((await page.getByTestId("project-card").count()) === 1, "one project card"); await shot("00b-dashboard-project");
       await page.getByTestId("project-card").first().click(); await page.waitForURL(/\/creator\/proj_/);
-      await page.getByTestId("inspector").waitFor(); await page.getByRole("button", { name: /^1\s/ }).first().click(); await page.getByText(/^Scene 1$/).waitFor(); await shot("00c-creator-three-panel");
+      await page.getByTestId("inspector").waitFor(); await page.getByTestId("scene-card").first().getByRole("button", { name: /Select scene 1/ }).click(); await page.getByText(/^Scene 1$/).waitFor(); await shot("00c-creator-three-panel");
+    });
+    await step("editor: edit words, trim, reorder, regenerate, undo, autosave, safe zones", async () => {
+      const script = async () => { const cp = (await J("GET", `/api/creator/projects/${projectId}`)).body; return { cp, sc: cp.workflow.nodes.find(n => n.id === "script").params.script.scenes }; };
+      const saved = () => page.waitForFunction(() => document.querySelector("[data-testid=ed-save-state]")?.getAttribute("data-state") === "saved", null, { timeout: 8000 });
+      const r0 = (await script()).cp.workflow.revision; const ids0 = (await script()).sc.map(x => x.id);
+      await page.getByLabel("Narration").fill("Edited by the e2e test."); await saved();
+      let st = await script(); assert(st.sc[0].narration === "Edited by the e2e test.", "narration saved to the graph"); assert(st.cp.workflow.revision > r0, "edit made a new revision"); assert(st.cp.customized === false, "creator edits do not flag the graph customized");
+      await page.getByTestId("stale-banner").waitFor({ timeout: 8000 });
+      await page.getByTestId("scene-right").first().click(); await saved(); st = await script(); assert(st.sc[1].id === ids0[0] && st.sc[0].id === ids0[1], "reorder saved");
+      await page.getByTestId("ed-undo").click(); await saved(); st = await script(); assert(st.sc.map(x => x.id).join() === ids0.join(), "undo restores order");
+      await page.getByTestId("ed-redo").click(); await saved(); st = await script(); assert(st.sc[0].id === ids0[1], "redo re-applies order"); await page.getByTestId("ed-undo").click(); await saved();
+      const f0 = (await script()).sc[0].targetFrames; await page.getByTestId("trim-handle").first().focus(); for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight"); await saved();
+      st = await script(); assert(st.sc[0].targetFrames === f0 + 15, "trim saved " + st.sc[0].targetFrames); assert(st.sc.reduce((a, x) => a + x.targetFrames, 0) === st.cp.workflow.nodes.find(n => n.id === "script").params.script.totalFrames, "totalFrames consistent");
+      await page.getByTestId("regen-scene").click(); await saved(); st = await script(); assert(st.sc[0].variant === 1, "regenerate bumps only this scene's variant"); assert(st.sc.slice(1).every(x => !x.variant), "other scenes untouched");
+      await page.getByTestId("ed-safe").check(); await page.getByTestId("safe-zones").waitFor(); await shot("00d-editor-safe-zones");
+      const bad = await page.request.fetch(`${base}/api/creator/projects/${projectId}/scenes`, { method: "POST", data: { expectedRevision: 1, ops: [{ op: "audio", volume: 0.5 }] }, headers: { "content-type": "application/json" } }); assert(bad.status() === 409, "stale revision rejected");
     });
     await step("studio: add, connect with type check, autosave, undo", async () => {
       const w = await J("POST", "/api/workflows", { schemaVersion: 1, id: "wf_e2e_blank", revision: 1, name: "E2E blank", nodes: [], edges: [], outputs: [] }); assert(w.status === 201, "create wf"); wid = w.body.id;

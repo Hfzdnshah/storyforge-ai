@@ -22,6 +22,14 @@ export interface CreatorProject {
 }
 export interface StyleInfo { id: string; name: string; category?: string; description?: string; palette?: string[] }
 
+export type SceneOp =
+  | { op: "update"; id: string; narration?: string; captionText?: string }
+  | { op: "trim"; id: string; targetFrames: number }
+  | { op: "reorder"; ids: string[] }
+  | { op: "regenerate"; id: string; variant?: number }
+  | { op: "delete"; id: string }
+  | { op: "audio"; volume: number };
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: any) { super(message); }
 }
@@ -53,6 +61,7 @@ export const api = {
   approve: (runId: string, b: { nodeId: string; artifactHash: string; decision: "approve" | "reject"; actor: string }) => post<{ continuedRunId?: string }>(`/api/runs/${runId}/approve`, b),
   nodeDetail: (runId: string, nodeId: string) => get<NodeDetail>(`/api/runs/${runId}/nodes/${nodeId}`),
   createCreator: (body: unknown) => post<{ projectId: string; workflowId: string; revision: number; heuristic: boolean; nodeCount: number }>("/api/creator/projects", body),
+  editScenes: (projectId: string, expectedRevision: number, ops: SceneOp[]) => post<{ revision: number; workflow: Workflow }>(`/api/creator/projects/${projectId}/scenes`, { expectedRevision, ops }),
   creator: (id: string) => get<CreatorProject>(`/api/creator/projects/${id}`),
   publishAccounts: () => get<{ provider: string; dryRun: boolean; accounts: { id: string; platform: string; username?: string; idSuffix: string; canPost: boolean }[] }>("/api/publishing/accounts"),
   publishDraft: (b: unknown) => post<{ groupId: string; destinations: any[] }>("/api/publishing/drafts", b),
