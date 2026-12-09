@@ -75,6 +75,7 @@ export const api = {
   seriesEpisodeSave: (id: string, eid: string, body: { title?: string; metadata?: { description: string; hashtags: string[]; notes: string } }) => patch<SeriesEpisodeApi>(`/api/series/${id}/episodes/${eid}`, body),
   seriesStart: (id: string) => post<{ started: unknown[]; skipped: { episode: number; reason: string }[] }>(`/api/series/${id}/queue/start`),
   seriesCancel: (id: string) => post<{ cancelled: unknown[] }>(`/api/series/${id}/queue/cancel`),
+  publishDefaults: (id: string) => get<{ source: "series" | "project"; series?: string; episode?: number; title: string; summary: string; hashtags: string[]; language: "en" | "ms" }>(`/api/creator/projects/${id}/publish-defaults`),
   platformFit: (id: string) => get<{ rendered: boolean; platforms: PlatformFitApi[] }>(`/api/creator/projects/${id}/platform-fit`),
   createCreator: (body: unknown) => post<{ projectId: string; workflowId: string; revision: number; heuristic: boolean; nodeCount: number }>("/api/creator/projects", body),
   editScenes: (projectId: string, expectedRevision: number, ops: SceneOp[]) => post<{ revision: number; workflow: Workflow }>(`/api/creator/projects/${projectId}/scenes`, { expectedRevision, ops }),

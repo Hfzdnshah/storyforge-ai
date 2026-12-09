@@ -244,6 +244,8 @@ function PublishPanel({ projectId, asset }: { projectId: string; asset: AssetRef
   const [results, setResults] = useState<{ platform: string; account: string; status: string; error?: string; preview?: unknown }[]>([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => { api.publishAccounts().then(setInfo).catch(e => setLoadErr(errMsg(e))); }, []);
+  const [def, setDef] = useState<Awaited<ReturnType<typeof api.publishDefaults>> | null>(null);
+  useEffect(() => { api.publishDefaults(projectId).then(d => { setDef(d); setTitle(t => t || d.title); setSummary(x => x || d.summary); }).catch(() => {}); }, [projectId]);
   const dry = info?.dryRun === true;
 
   const go = async () => {
@@ -253,7 +255,7 @@ function PublishPanel({ projectId, asset }: { projectId: string; asset: AssetRef
       const accts = info.accounts.filter(a => picked.has(a.id));
       const d = await api.publishDraft({ projectId, exportId: asset.sha256.slice(0, 16), assetPath: asset.path,
         media: { sha256: asset.sha256, sizeBytes: asset.size, mime: asset.mime, width: asset.width, height: asset.height, durationMs: asset.durationMs },
-        destinations: accts.map(a => ({ platform: a.platform, accountId: a.id, generate: { title, summary, aiGenerated: true } })) });
+        destinations: accts.map(a => ({ platform: a.platform, accountId: a.id, generate: { title, summary, aiGenerated: true, ...(def?.hashtags.length ? { hashtags: def.hashtags } : {}), ...(def ? { language: def.language } : {}) } })) });
       for (const dest of d.destinations) {
         const a = accts.find(x => x.platform === dest.platform); const label = `${PLAT_LABEL[dest.platform] ?? dest.platform} · ${a?.idSuffix ?? ""}`;
         if (!dest.job) { out.push({ platform: dest.platform, account: label, status: "rejected", error: dest.error ?? "draft rejected" }); continue; }
@@ -267,6 +269,7 @@ function PublishPanel({ projectId, asset }: { projectId: string; asset: AssetRef
   return (
     <div className="card" data-testid="publish-panel">
       <h3>Publish <span className="badge warn" style={{ marginLeft: 6 }}>DRY RUN</span></h3>
+      {def?.source === "series" && <div className="muted" data-testid="publish-from-series" style={{ marginBottom: 6 }}>Filled from {def.series}, episode {def.episode}: caption and hashtags ({def.hashtags.map(h => h).join(" ") || "none"}). Edit them below if needed.</div>}
       <div className="muted" style={{ marginBottom: 8 }}>This builds and validates the publish request and shows what would be sent. Nothing is uploaded or posted from this screen.</div>
       {loadErr && <div className="banner warn" style={{ borderRadius: 6 }} data-testid="publish-unavailable">Publishing provider unavailable: {loadErr}. Configure the provider on the server; this UI stays dry-run.</div>}
       {info && !dry && <div className="banner err" style={{ borderRadius: 6 }}>The server reports live publishing is enabled. This UI is dry-run only and will not submit.</div>}

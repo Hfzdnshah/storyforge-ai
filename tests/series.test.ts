@@ -48,3 +48,14 @@ describe("series API + batch queue", () => {
     expect((await call("POST", `/api/series/${id}/queue/cancel`, {})).body.cancelled).toEqual([]); // waiting-for-review runs are not running
   }, 120000);
 });
+
+describe("publish defaults", () => {
+  it("fills title, caption and hashtags from the series episode; falls back to the project's own brief", async () => {
+    const id = (await call("POST", "/api/series", { name: "Lantern", bible })).body.id; const r = (await call("POST", `/api/series/${id}/episodes`, { episodes: [{ title: "Ep one", idea: "The lantern glows." }] })).body.results[0].episode;
+    await call("PATCH", `/api/series/${id}/episodes/${r.id}`, { metadata: { description: "Mira finds a glowing lantern.", hashtags: ["lantern", "truth"], notes: "" } });
+    const d = (await call("GET", `/api/creator/projects/${r.projectId}/publish-defaults`)).body; expect(d).toMatchObject({ source: "series", series: "Lantern", episode: 1, title: "Ep one", summary: "Mira finds a glowing lantern.", hashtags: ["#lantern", "#truth"], language: "en" });
+    const solo = (await call("POST", "/api/creator/projects", { brief: { title: "Solo", idea: "A solo idea.", durationSeconds: 15, styleId: "SF01" } })).body;
+    expect((await call("GET", `/api/creator/projects/${solo.projectId}/publish-defaults`)).body).toMatchObject({ source: "project", title: "Solo", summary: "A solo idea.", hashtags: [] });
+    expect((await call("GET", "/api/creator/projects/nope/publish-defaults")).status).toBe(404);
+  });
+});

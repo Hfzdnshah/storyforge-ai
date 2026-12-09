@@ -153,6 +153,15 @@ export class StudioService {
     return { projectId: pid, workflowId: p.workflow_id, createdAt: p.created_at, customized: !!workflow.customized, workflow, latestRun: latest ? this.runView(latest) : null, artifacts: this.artifactsOfWorkflow(p.workflow_id), pendingApprovals: latest ? this.pendingApprovals(latest) : [] };
   }
 
+  /** Starting values for a publish draft: the series episode's caption and hashtags when the project is an episode, else the project's own title and idea. Read-only. */
+  publishDefaults(pid: string) {
+    const p = this.getCreatorProject(pid); const meta: any = (p.workflow as any).meta ?? {}; const language = meta.language === "ms" ? "ms" : "en";
+    try {
+      const e: any = this.store.db.prepare("SELECT e.number, e.title, e.metadata, s.name AS series FROM series_episode e JOIN series s ON s.id=e.series_id WHERE e.project_id=?").get(pid);
+      if (e) { const m = JSON.parse(e.metadata); return { source: "series" as const, series: String(e.series), episode: Number(e.number), title: String(e.title), summary: String(m.description || e.title), hashtags: (m.hashtags ?? []) as string[], language }; }
+    } catch { /* no series tables yet */ }
+    return { source: "project" as const, title: String(meta.title ?? ""), summary: String(meta.idea ?? meta.title ?? ""), hashtags: [] as string[], language };
+  }
   /** Does this project's video fit TikTok / Instagram / YouTube Shorts? Uses the rendered final file when there is one, otherwise the plan (flagged estimated). */
   platformFit(pid: string) {
     const p = this.getCreatorProject(pid); const meta: any = (p.workflow as any).meta ?? {};
