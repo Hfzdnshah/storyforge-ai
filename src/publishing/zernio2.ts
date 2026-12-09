@@ -66,18 +66,18 @@ export class ZernioV2Provider extends ZernioProvider {
   }
 
   /** v2 body, live-validated against POST /v2/posts/validations (2026-12-09): platform settings live in platforms[].platformOptions (camelCase), no tiktokSettings/platformSpecificData,
-   *  scheduledFor is an absolute UTC instant, isDraft is top-level. Draft: TikTok = isDraft; YouTube = private upload; Instagram refused (delivery semantics unverified). */
+   *  scheduledFor is an absolute UTC instant, isDraft is top-level. Draft: TikTok = platformOptions.draft + publishNow; YouTube = private upload; Instagram refused (delivery semantics unverified). */
   override buildPostBody(r: Pick<PublishRequest, "accountId" | "platform" | "mediaUrl" | "metadata" | "scheduledAtUTC" | "timezone">) {
     const m = r.metadata; const draft = m.visibility === "draft"; const o: any = {};
     if (draft && r.platform === "instagram") throw new ProviderError("permanent", "draft is not verified for instagram on Zernio v2; choose scheduled/private instead");
     if (r.platform === "tiktok") {
       const priv = m.visibility === "public" ? "PUBLIC_TO_EVERYONE" : m.visibility === "friends" ? "MUTUAL_FOLLOW_FRIENDS" : m.visibility === "followers" ? "FOLLOWER_OF_CREATOR" : "SELF_ONLY";
-      Object.assign(o, { privacyLevel: priv, allowComment: m.interactions.comment, allowDuet: m.interactions.duet, allowStitch: m.interactions.stitch, contentPreviewConfirmed: true, expressConsentGiven: true, videoMadeWithAi: m.disclosure.aiGenerated === true, ...(m.disclosure.paidPromotion ? { commercialContentType: "brand_content" } : {}) });
+      Object.assign(o, { privacyLevel: priv, allowComment: m.interactions.comment, allowDuet: m.interactions.duet, allowStitch: m.interactions.stitch, contentPreviewConfirmed: true, expressConsentGiven: true, ...(draft ? { draft: true } : {}), videoMadeWithAi: m.disclosure.aiGenerated === true, ...(m.disclosure.paidPromotion ? { commercialContentType: "brand_content" } : {}) });
     } else if (r.platform === "youtube") {
       Object.assign(o, { title: m.title, visibility: m.visibility === "unlisted" ? "unlisted" : m.visibility === "public" ? "public" : "private", madeForKids: m.madeForKids ?? false, containsSyntheticMedia: m.disclosure.aiGenerated, ...(m.categoryId ? { categoryId: m.categoryId } : {}) });
     } else if (r.platform === "instagram") Object.assign(o, { shareToFeed: m.shareToFeed ?? true });
     const b: any = { content: r.platform === "youtube" ? (m.description ?? m.caption) : m.caption, mediaItems: [{ type: "video", url: r.mediaUrl }], platforms: [{ platform: r.platform, accountId: r.accountId, platformOptions: o }] };
-    if (draft) { if (r.platform === "tiktok") b.isDraft = true; }
+    if (draft) { if (r.platform === "tiktok") b.publishNow = true; } // live-verified: TikTok draft = platformOptions.draft (top-level isDraft is Zernio's own, not a TikTok-app draft); publishNow sends it to the TikTok app now. SELF_ONLY stays so an ignored flag is rejected, never published
     else if (r.scheduledAtUTC) b.scheduledFor = new Date(r.scheduledAtUTC).toISOString(); else b.publishNow = true;
     return b;
   }

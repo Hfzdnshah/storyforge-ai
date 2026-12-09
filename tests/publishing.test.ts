@@ -316,12 +316,12 @@ describe("zernio v2 adapter over a fake HTTP server", () => {
     expect(by.a3).toMatchObject({ active: true, canPost: false, issues: ["token expired"] });
     expect(by.a4).toMatchObject({ active: false, canPost: false, needsReconnect: true });
   });
-  it("draft: tiktok = top-level isDraft; youtube = private, no isDraft; instagram refused (unverified)", async () => {
+  it("draft: tiktok = platformOptions.draft + publishNow, never public; youtube = private, no isDraft; instagram refused (unverified)", async () => {
     const z = new ZernioV2Provider({ env: { ZERNIO_API_KEY: SECRET } });
     for (const pf of ["tiktok", "youtube"] as const) {
       const { j, auth: au } = await auth(pf); const b: any = z.buildPostBody({ ...pubReq(j, au), metadata: md(pf, "draft"), scheduledAtUTC: null });
-      expect(b).not.toHaveProperty("publishNow"); expect(b).not.toHaveProperty("scheduledFor");
-      if (pf === "tiktok") expect(b.isDraft).toBe(true); else { expect(b).not.toHaveProperty("isDraft"); expect(b.platforms[0].platformOptions.visibility).toBe("private"); }
+      expect(b).not.toHaveProperty("scheduledFor"); expect(b).not.toHaveProperty("isDraft");
+      if (pf === "tiktok") { expect(b.publishNow).toBe(true); expect(b.platforms[0].platformOptions).toMatchObject({ draft: true, privacyLevel: "SELF_ONLY" }); } else { expect(b).not.toHaveProperty("publishNow"); expect(b.platforms[0].platformOptions.visibility).toBe("private"); }
     }
     const { j, auth: au } = await auth("instagram");
     expect(() => z.buildPostBody({ ...pubReq(j, au), metadata: md("instagram", "draft"), scheduledAtUTC: null })).toThrow(/not verified for instagram/);
