@@ -1,0 +1,23 @@
+import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url"; import { z } from "zod";
+import type { StyleSpec, StyleRenderer } from "./types.js"; import { sf01 } from "./sf01.js";
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const StyleSchema = z.object({
+  id: z.string(), version: z.number().int(), name: z.string(), category: z.string(), tags: z.array(z.string()), rendererKey: z.string(),
+  palette: z.record(z.string()), typography: z.object({ family: z.string(), size: z.number(), weight: z.number() }),
+  caption: z.object({ position: z.enum(["bottom", "center"]), maxLines: z.number().int(), safeMargins: z.object({ side: z.number(), top: z.number(), bottom: z.number() }) }),
+  motion: z.object({ tempo: z.number(), transitionFrames: z.number().int() }), license: z.string(), description: z.string(), recommendedUse: z.string(), complexity: z.enum(["low", "medium", "high"]),
+});
+const renderers = new Map<string, StyleRenderer>();
+export function registerRenderer(r: StyleRenderer) { renderers.set(r.key, r); }
+registerRenderer(sf01);
+export function getRenderer(key: string): StyleRenderer | undefined { return renderers.get(key); }
+export function loadStyles(dir = path.resolve(here, "../../presets")): StyleSpec[] {
+  const out: StyleSpec[] = [];
+  for (const f of fs.readdirSync(dir).filter(f => f.endsWith(".json")).sort()) {
+    const s = StyleSchema.parse(JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")));
+    if (!renderers.has(s.rendererKey)) { continue; } // preset without an implemented renderer is not offered as working
+    out.push(s);
+  }
+  return out;
+}
+export function getStyle(id: string): StyleSpec { const s = loadStyles().find(s => s.id === id); if (!s) throw new Error(`style ${id} not found or renderer not implemented`); return s; }

@@ -1,0 +1,16 @@
+# StoryForge AI — engineering handoff
+Owner: Hafiz | Target: Windows-first local video studio | 2026-12-09
+## Mission
+Build a usable prompt-to-video production application for TikTok, Instagram Reels and YouTube Shorts, initially focused on original faceless storytelling. It must output actual playable MP4 files, not just scripts or mock UI. Treat BUILD_SPEC.md as the product contract. Read it before editing. If the repository already exists, inspect it, preserve working features and follow its conventions; otherwise scaffold the architecture below. Do not overwrite unrelated projects.
+## Operating instructions for Claude Code
+You are lead full-stack engineer, animation engineer and QA owner. Inspect OS, Node/Python/FFmpeg, free disk, available hardware and optional ComfyUI before selecting integrations. Report missing dependencies and request approval before large downloads or installing system software. Use local-first, zero mandatory paid API architecture. Do not assume subscriptions provide API credits or bypass provider restrictions.
+Implement vertical slices in milestone order. Run tests after every slice, fix failures, record exact commands and evidence in PROGRESS.md. Use real outputs, no fake progress, demo credentials or pretend integrations. Never silently substitute paid services. Stop for owner approval before spending money, downloading large models, public deployment or publishing social content. Continue independently on reversible routine choices.
+Use independently designed visuals, original presets and licensed or user-owned assets. Do not download, copy, reverse-engineer or reproduce Creago's protected assets, templates, code, prompts or screen design. References are functional research only.
+## Definition of done for first release
+From a clean checkout, install documented dependencies, start localhost, create a 30-second English or Malay story, select an original style, edit and approve script and boards, preview a real opening, approve it, render full 1080x1920 H.264 MP4 with AAC voice or intentionally silent track, export subtitles and cover, and reopen project after restart. Demonstrate with a fixture and a real rendered sample. Report unresolved issues honestly.
+
+## V2 mandatory architecture amendment
+Read NODE_STUDIO.md in addition to BUILD_SPEC.md. Its graph execution contract takes precedence over any conflicting linear orchestration details. The application has Creator Mode and Node Studio; both compile to the same typed graph executor. Implement a small real graph runtime during M1, visual graph editor during M2, ComfyUI bridge during M3. The UI must be independently designed, not a pixel-identical ComfyUI reproduction. Preserve original presets, approvals, local-first goals and all output acceptance criteria.
+
+## Publishing amendment
+Read PUBLISHING.md before M5. User explicitly wants auto-post functionality for TikTok, Instagram Reels and YouTube Shorts, primarily via existing Zernio account. Build real account/metadata/calendar/publish nodes and provider-backed scheduling; no actual external post during development unless separately authorized. PUBLISHING.md defines the scoped opt-in automation policy and supersedes older blanket manual-only publishing text only where provider rules permit unattended publishing.

@@ -1,0 +1,12 @@
+{
+  "id": "SF01", "version": 1, "name": "Lantern Fables", "category": "Story",
+  "tags": ["fable", "warm", "paper", "silhouette", "parallax"],
+  "rendererKey": "sf01-lantern-fables",
+  "palette": { "paper": "#f3e6cf", "umber": "#2d1d15", "terracotta": "#c4623a", "ochre": "#e2a43b", "glow": "#ffd27a", "captionPlate": "#1d1410", "captionText": "#fff6e3" },
+  "typography": { "family": "Inter", "size": 62, "weight": 700 },
+  "caption": { "position": "bottom", "maxLines": 3, "safeMargins": { "side": 0.08, "top": 0.12, "bottom": 0.2 } },
+  "motion": { "tempo": 1, "transitionFrames": 6 },
+  "license": "StoryForge original, procedural; fonts: Inter (SIL OFL 1.1)",
+  "description": "Warm paper-grain dusk scenes with abstract silhouettes, layered parallax hills and a flickering lantern.",
+  "recommendedUse": "Fables, moral stories, emotional narrations", "complexity": "medium"
+}

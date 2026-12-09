@@ -1,0 +1,266 @@
+{
+  "schemaVersion": 1,
+  "id": "m1-fixture",
+  "revision": 1,
+  "name": "M1 CPU fixture: script to MP4",
+  "nodes": [
+    {
+      "id": "script",
+      "type": "core.load_script",
+      "version": 1,
+      "params": {
+        "file": "tests/fixtures/last-lantern.script.json"
+      },
+      "position": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "style",
+      "type": "core.style_preset",
+      "version": 1,
+      "params": {
+        "styleId": "SF01"
+      },
+      "position": {
+        "x": 0,
+        "y": 150
+      }
+    },
+    {
+      "id": "tl",
+      "type": "core.scene_timeline",
+      "version": 1,
+      "params": {},
+      "position": {
+        "x": 260,
+        "y": 0
+      }
+    },
+    {
+      "id": "render",
+      "type": "core.render_scenes",
+      "version": 1,
+      "params": {},
+      "position": {
+        "x": 520,
+        "y": 0
+      }
+    },
+    {
+      "id": "asm",
+      "type": "core.assemble",
+      "version": 1,
+      "params": {},
+      "position": {
+        "x": 780,
+        "y": 0
+      }
+    },
+    {
+      "id": "bed",
+      "type": "core.ambient_bed",
+      "version": 1,
+      "params": {},
+      "position": {
+        "x": 780,
+        "y": 150
+      }
+    },
+    {
+      "id": "mux",
+      "type": "core.mux",
+      "version": 1,
+      "params": {},
+      "position": {
+        "x": 1040,
+        "y": 0
+      }
+    },
+    {
+      "id": "qa",
+      "type": "core.media_qa",
+      "version": 1,
+      "params": {},
+      "position": {
+        "x": 1300,
+        "y": 0
+      }
+    },
+    {
+      "id": "exp",
+      "type": "core.export_bundle",
+      "version": 1,
+      "params": {
+        "name": "last-lantern-m1"
+      },
+      "position": {
+        "x": 1560,
+        "y": 0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": {
+        "nodeId": "script",
+        "port": "script"
+      },
+      "to": {
+        "nodeId": "tl",
+        "port": "script"
+      }
+    },
+    {
+      "id": "e1",
+      "from": {
+        "nodeId": "style",
+        "port": "style"
+      },
+      "to": {
+        "nodeId": "tl",
+        "port": "style"
+      }
+    },
+    {
+      "id": "e2",
+      "from": {
+        "nodeId": "tl",
+        "port": "timeline"
+      },
+      "to": {
+        "nodeId": "render",
+        "port": "timeline"
+      }
+    },
+    {
+      "id": "e3",
+      "from": {
+        "nodeId": "style",
+        "port": "style"
+      },
+      "to": {
+        "nodeId": "render",
+        "port": "style"
+      }
+    },
+    {
+      "id": "e4",
+      "from": {
+        "nodeId": "render",
+        "port": "segments"
+      },
+      "to": {
+        "nodeId": "asm",
+        "port": "segments"
+      }
+    },
+    {
+      "id": "e5",
+      "from": {
+        "nodeId": "tl",
+        "port": "timeline"
+      },
+      "to": {
+        "nodeId": "bed",
+        "port": "timeline"
+      }
+    },
+    {
+      "id": "e6",
+      "from": {
+        "nodeId": "asm",
+        "port": "video"
+      },
+      "to": {
+        "nodeId": "mux",
+        "port": "video"
+      }
+    },
+    {
+      "id": "e7",
+      "from": {
+        "nodeId": "bed",
+        "port": "audio"
+      },
+      "to": {
+        "nodeId": "mux",
+        "port": "audio"
+      }
+    },
+    {
+      "id": "e8",
+      "from": {
+        "nodeId": "mux",
+        "port": "video"
+      },
+      "to": {
+        "nodeId": "qa",
+        "port": "video"
+      }
+    },
+    {
+      "id": "e9",
+      "from": {
+        "nodeId": "tl",
+        "port": "timeline"
+      },
+      "to": {
+        "nodeId": "qa",
+        "port": "timeline"
+      }
+    },
+    {
+      "id": "e10",
+      "from": {
+        "nodeId": "mux",
+        "port": "video"
+      },
+      "to": {
+        "nodeId": "exp",
+        "port": "video"
+      }
+    },
+    {
+      "id": "e11",
+      "from": {
+        "nodeId": "tl",
+        "port": "timeline"
+      },
+      "to": {
+        "nodeId": "exp",
+        "port": "timeline"
+      }
+    },
+    {
+      "id": "e12",
+      "from": {
+        "nodeId": "qa",
+        "port": "report"
+      },
+      "to": {
+        "nodeId": "exp",
+        "port": "qa"
+      }
+    },
+    {
+      "id": "e13",
+      "from": {
+        "nodeId": "style",
+        "port": "style"
+      },
+      "to": {
+        "nodeId": "exp",
+        "port": "style"
+      }
+    }
+  ],
+  "outputs": [
+    {
+      "nodeId": "exp",
+      "port": "export"
+    }
+  ]
+}

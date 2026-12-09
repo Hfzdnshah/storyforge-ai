@@ -1,0 +1,60 @@
+{
+  "projectId": "demo",
+  "revision": 1,
+  "title": "The Last Lantern",
+  "language": "en",
+  "hooks": [
+    "She found a lantern that only glows for the truth.",
+    "One lie could cost a village its light.",
+    "The courier who lost the letter."
+  ],
+  "selectedHook": 0,
+  "scenes": [
+    {
+      "id": "s1",
+      "order": 0,
+      "narration": "Midnight. The bell has stopped ringing, and the courier is running out of time.",
+      "visualDescription": "run scene, procedural paper-cut silhouettes",
+      "captionText": "Midnight. The bell stopped. She is running out of time.",
+      "targetFrames": 120,
+      "motif": "run"
+    },
+    {
+      "id": "s2",
+      "order": 1,
+      "narration": "In the old well she finds a lantern, and it glows only when someone tells the truth.",
+      "visualDescription": "discover scene, procedural paper-cut silhouettes",
+      "captionText": "In the well she finds a lantern that glows only for truth.",
+      "targetFrames": 180,
+      "motif": "discover"
+    },
+    {
+      "id": "s3",
+      "order": 2,
+      "narration": "But the letter she lost is the reason the village is in danger. Confess, or stay silent?",
+      "visualDescription": "dilemma scene, procedural paper-cut silhouettes",
+      "captionText": "She lost the letter that endangers the village. Confess, or hide it?",
+      "targetFrames": 210,
+      "motif": "dilemma"
+    },
+    {
+      "id": "s4",
+      "order": 3,
+      "narration": "She steps forward and speaks the truth, and the lantern flares brighter with every word.",
+      "visualDescription": "choice scene, procedural paper-cut silhouettes",
+      "captionText": "She steps forward and tells the truth. The lantern flares.",
+      "targetFrames": 210,
+      "motif": "choice"
+    },
+    {
+      "id": "s5",
+      "order": 4,
+      "narration": "By dawn the village is ready, and every window glows with borrowed light.",
+      "visualDescription": "resolve scene, procedural paper-cut silhouettes",
+      "captionText": "By dawn the village is ready, and every window glows.",
+      "targetFrames": 180,
+      "motif": "resolve"
+    }
+  ],
+  "totalFrames": 900
+}

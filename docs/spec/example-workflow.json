@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "id": "example-cpu-fixture",
+  "revision": 1,
+  "name": "CPU render fixture (engineering example, not production approval path)",
+  "nodes": [
+    {
+      "id": "script",
+      "type": "core.load_script",
+      "version": 1,
+      "params": {
+        "assetId": "fixture-script"
+      },
+      "position": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "style",
+      "type": "core.style_preset",
+      "version": 1,
+      "params": {
+        "styleId": "SF01"
+      },
+      "position": {
+        "x": 260,
+        "y": 0
+      }
+    },
+    {
+      "id": "timeline",
+      "type": "core.scene_timeline",
+      "version": 1,
+      "params": {
+        "fps": 30
+      },
+      "position": {
+        "x": 520,
+        "y": 0
+      }
+    },
+    {
+      "id": "render",
+      "type": "core.render_full",
+      "version": 1,
+      "params": {
+        "width": 1080,
+        "height": 1920
+      },
+      "position": {
+        "x": 0,
+        "y": 220
+      }
+    },
+    {
+      "id": "qa",
+      "type": "core.media_qa",
+      "version": 1,
+      "params": {},
+      "position": {
+        "x": 260,
+        "y": 220
+      }
+    },
+    {
+      "id": "save",
+      "type": "core.save_mp4",
+      "version": 1,
+      "params": {},
+      "position": {
+        "x": 520,
+        "y": 220
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e0",
+      "from": {
+        "nodeId": "script",
+        "port": "script"
+      },
+      "to": {
+        "nodeId": "timeline",
+        "port": "script"
+      }
+    },
+    {
+      "id": "e1",
+      "from": {
+        "nodeId": "style",
+        "port": "style"
+      },
+      "to": {
+        "nodeId": "timeline",
+        "port": "style"
+      }
+    },
+    {
+      "id": "e2",
+      "from": {
+        "nodeId": "timeline",
+        "port": "timeline"
+      },
+      "to": {
+        "nodeId": "render",
+        "port": "timeline"
+      }
+    },
+    {
+      "id": "e3",
+      "from": {
+        "nodeId": "render",
+        "port": "video"
+      },
+      "to": {
+        "nodeId": "qa",
+        "port": "video"
+      }
+    },
+    {
+      "id": "e4",
+      "from": {
+        "nodeId": "render",
+        "port": "video"
+      },
+      "to": {
+        "nodeId": "save",
+        "port": "video"
+      }
+    },
+    {
+      "id": "e5",
+      "from": {
+        "nodeId": "qa",
+        "port": "report"
+      },
+      "to": {
+        "nodeId": "save",
+        "port": "qa"
+      }
+    }
+  ],
+  "outputs": [
+    {
+      "nodeId": "save",
+      "port": "export"
+    }
+  ]
+}
