@@ -1,0 +1,12 @@
+{
+  "id": "SF04", "version": 1, "name": "Tiny Clay Town", "category": "Playful",
+  "tags": ["clay", "pastel", "rounded", "cute", "bounce", "layered"],
+  "rendererKey": "sf04-tiny-clay-town",
+  "palette": { "sky": "#bfe3f2", "peach": "#ffc9b0", "mint": "#b7e4c7", "butter": "#ffe9a8", "lilac": "#d4c1ec", "ink": "#5a4a5e", "captionPlate": "#4a3d4f", "captionText": "#fffaf0" },
+  "typography": { "family": "Inter", "size": 62, "weight": 700 },
+  "caption": { "position": "bottom", "maxLines": 3, "safeMargins": { "side": 0.08, "top": 0.12, "bottom": 0.2 } },
+  "motion": { "tempo": 1, "transitionFrames": 8 },
+  "license": "StoryForge original, procedural; fonts: Inter (SIL OFL 1.1)",
+  "description": "Soft pastel geometric toy-town with rounded clay-like shapes, layered depth and springy bounce animation.",
+  "recommendedUse": "Kids, light-hearted tales, friendly explainers", "complexity": "low"
+}

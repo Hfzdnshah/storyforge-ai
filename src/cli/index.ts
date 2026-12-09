@@ -1,10 +1,15 @@
 #!/usr/bin/env node
 import fs from "node:fs"; import path from "node:path"; import "../nodes/index.js";
-import { listNodes, validateWorkflow, runWorkflow, RunStore } from "../runtime/index.js"; import { loadStyles } from "../renderer/styles.js"; import { run } from "../renderer/ffmpeg.js";
+import { StudioService } from "../api/service.js"; import { listNodes, validateWorkflow, runWorkflow, RunStore } from "../runtime/index.js"; import { loadStyles } from "../renderer/styles.js"; import { run } from "../renderer/ffmpeg.js";
 const argv = process.argv.slice(2); const cmd = argv.slice(0, 2).join(" ");
 const flag = (n: string) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
 const dataRoot = path.resolve(flag("data") ?? process.env.STORYFORGE_DATA ?? "data");
 const out = (o: unknown, code = 0) => { console.log(JSON.stringify(o, null, 2)); process.exit(code); };
+const apiBase = flag("api") ?? process.env.STORYFORGE_API ?? "http://127.0.0.1:4317";
+async function apiCall(method: string, p: string, body?: unknown) {
+  try { const r = await fetch(apiBase + p, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }); const j = await r.json().catch(() => ({})); if (!r.ok) out({ httpStatus: r.status, ...j }, 1); return j; }
+  catch (e: any) { out({ code: "UNAVAILABLE", message: `API not reachable at ${apiBase} (start it with: npm run api)`, details: String(e.cause?.code ?? e.message) }, 1); }
+}
 async function main() {
   switch (cmd) {
     case "doctor": { const v = async (b: string, a: string[]) => { try { const r = await run(b, a); return r.stdout.split("\n")[0] || r.stderr.split("\n")[0]; } catch { return null; } };
@@ -21,7 +26,14 @@ async function main() {
       const t0 = Date.now(); const res = await runWorkflow(wf, { dataRoot, store, targets: flag("target") ? [flag("target")!] : undefined, approvals, noCache: argv.includes("--no-cache"), services: { projectRoot: process.cwd(), policy: { requireApprovals: argv.includes("--require-approvals"), requiredGates: 3 } }, log: m => process.stderr.write(m + "\n") });
       out({ runId: res.runId, status: res.status, seconds: (Date.now() - t0) / 1000, nodes: Object.fromEntries(Object.entries(res.nodes).map(([k, v]) => [k, { status: v.status, cacheHit: v.cacheHit, ms: v.ms, error: v.error }])), outputs: res.outputs }, res.status === "succeeded" ? 0 : 1); }
     case "workflow status": { const s = new RunStore(dataRoot); out({ run: s.getRun(flag("run")!), nodes: s.nodeRuns(flag("run")!).map(n => ({ node: n.node_id, status: n.status, error: n.error })) }); }
-    default: out({ usage: "doctor | styles list | nodes list | workflow validate|run|status --file F [--target N] [--approvals F.json] [--require-approvals] [--no-cache] [--data DIR]" }, 2);
+    case "workflow list": { const svc = new StudioService(new RunStore(dataRoot), dataRoot); out(svc.listWorkflows()); }
+    case "workflow import": { const svc = new StudioService(new RunStore(dataRoot), dataRoot); const r = svc.importWorkflow(JSON.parse(fs.readFileSync(flag("file")!, "utf8"))); out({ id: r.workflow.id, revision: r.workflow.revision, stripped: r.stripped, warnings: r.issues.filter(i => i.level === "warning") }); }
+    case "workflow export": { const svc = new StudioService(new RunStore(dataRoot), dataRoot); const r = svc.exportWorkflow(flag("workflow")!, flag("revision") ? Number(flag("revision")) : undefined); if (flag("file")) { fs.writeFileSync(flag("file")!, JSON.stringify(r.workflow, null, 2)); out({ file: flag("file"), stripped: r.stripped }); } out(r.workflow); }
+    case "workflow cancel": { out(await apiCall("POST", `/api/runs/${flag("run")}/cancel`)); }
+    case "workflow approve": { out(await apiCall("POST", `/api/runs/${flag("run")}/approve`, { nodeId: flag("node"), artifactHash: flag("hash"), decision: flag("decision") ?? "approve", actor: flag("actor") ?? process.env.USER ?? "cli-owner" })); }
+    case "creator new": { const svc = new StudioService(new RunStore(dataRoot), dataRoot); const b = JSON.parse(fs.readFileSync(flag("brief")!, "utf8")); const r = svc.createCreatorProject(b.brief ?? b, b.options ?? {}); out({ projectId: r.projectId, workflowId: r.workflowId, revision: r.revision, heuristic: r.heuristic }); }
+    case "publishing accounts": case "publishing draft": case "publishing approve": case "publishing schedule": case "publishing status": case "publishing pause": case "publishing reconcile": { const { publishingCli } = await import("../publishing/cli.js"); const r = await publishingCli(argv.slice(1), dataRoot); out(r.body, r.code); }
+    default: out({ usage: "doctor | workflow list|import --file F|export --workflow ID [--file F]|cancel --run ID|approve --run ID --node N --hash H [--decision approve|reject] [--actor A] (cancel/approve talk to the running API: --api URL, default http://127.0.0.1:4317) | creator new --brief F | styles list | nodes list | workflow validate|run|status --file F [--target N] [--approvals F.json] [--require-approvals] [--no-cache] [--data DIR]" }, 2);
   }
 }
 main().catch(e => out({ error: String(e.message ?? e), issues: e.issues }, 1));

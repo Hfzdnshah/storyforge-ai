@@ -1,0 +1,119 @@
+import crypto from "node:crypto";
+import { z } from "zod";
+import { Script, type Workflow } from "../schema/index.js";
+
+export const CreatorBrief = z.object({
+  title: z.string().min(1).max(120),
+  idea: z.string().min(1).max(2000),
+  language: z.enum(["en", "ms"]).default("en"),
+  durationSeconds: z.union([z.literal(15), z.literal(30), z.literal(60)]),
+  styleId: z.string().min(1).max(40),
+  script: Script.optional(),
+});
+export type CreatorBrief = z.infer<typeof CreatorBrief>;
+
+export interface CreatorOptions {
+  /** workflow id to use (default: generated) */
+  id?: string;
+  /** preview scale (default 0.5) */
+  previewScale?: number;
+  /** final render scale (default 1 = 1080x1920). <1 is a labelled draft; Media QA expectations scale with it. */
+  finalScale?: number;
+  /** opening cut length seconds (default 8, 2..15) */
+  openingSeconds?: number;
+  fps?: number;
+}
+export interface CreatorMeta { template: "creator.faceless-cpu@1"; heuristic: boolean; scriptSource: "claude-json" | "heuristic-offline"; title: string; idea: string; language: "en" | "ms"; durationSeconds: number; styleId: string; finalScale: number }
+export type CreatorWorkflow = Workflow & { meta: CreatorMeta };
+
+const FPS = 30;
+const MOTIFS = ["run", "discover", "dilemma", "choice", "resolve"];
+const FILLER = {
+  en: ["Here is why it matters.", "Then everything shifts.", "The hard choice.", "Remember this."],
+  ms: ["Inilah sebab ia penting.", "Kemudian semuanya berubah.", "Pilihan yang sukar.", "Ingat perkara ini."],
+};
+
+/** Clearly-labelled offline fallback: NOT authored by an LLM. Claude-authored Script JSON import is the preferred path. */
+export function heuristicScript(brief: Pick<CreatorBrief, "title" | "idea" | "language" | "durationSeconds">, fps = FPS): Script {
+  const total = brief.durationSeconds * fps; const n = 5; const base = Math.floor(total / n);
+  const idea = brief.idea.replace(/\s+/g, " ").trim(); const words = idea.split(" ");
+  const first = words.length > 14 ? words.slice(0, 14).join(" ") + "..." : idea;
+  const lines = [first, ...FILLER[brief.language]];
+  const scenes = lines.map((text, i) => ({
+    id: `s${i + 1}`, order: i, narration: text, captionText: text, motif: MOTIFS[i],
+    visualDescription: `heuristic placeholder (${MOTIFS[i]}), procedural vector scene`,
+    targetFrames: i === n - 1 ? total - base * (n - 1) : base,
+  }));
+  return Script.parse({ projectId: "creator", revision: 1, title: `${brief.title} (heuristic draft)`, language: brief.language, hooks: [first], selectedHook: 0, scenes, totalFrames: total });
+}
+
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "storyforge";
+
+export const CREATOR_GATE_EDGES = {
+  finalRender: ["approve_script", "approve_look", "approve_preview"],
+  previewRender: ["approve_script", "approve_look"],
+  export: ["approve_script", "approve_look", "approve_preview", "approve_export"],
+} as const;
+
+/** Compiles a brief into the native, editable template A graph (CPU-only, NODE_STUDIO.md section 5). */
+export function compileCreatorWorkflow(rawBrief: unknown, opts: CreatorOptions = {}): CreatorWorkflow {
+  const brief = CreatorBrief.parse(rawBrief);
+  const fps = opts.fps ?? FPS; const previewScale = opts.previewScale ?? 0.5; const finalScale = opts.finalScale ?? 1;
+  const heuristic = !brief.script;
+  const script = brief.script ?? heuristicScript(brief, fps);
+  const sum = script.scenes.reduce((a, s) => a + s.targetFrames, 0);
+  if (sum !== script.totalFrames) throw new Error(`script totalFrames ${script.totalFrames} != sum of scene frames ${sum}`);
+  const id = opts.id ?? `wf_${crypto.randomBytes(5).toString("hex")}`;
+  const col = (c: number) => c * 270;
+  type P = Record<string, unknown>;
+  const nodes: Workflow["nodes"] = []; const edges: Workflow["edges"] = []; let ei = 0;
+  const N = (nid: string, type: string, params: P, c: number, r: number, label?: string) => nodes.push({ id: nid, type, version: 1, params, position: { x: col(c), y: r * 150 }, ...(label ? { label } : {}) });
+  const E = (f: string, fp: string, t: string, tp: string) => edges.push({ id: `e${++ei}`, from: { nodeId: f, port: fp }, to: { nodeId: t, port: tp } });
+  const W = Math.round(1080 * finalScale), H = Math.round(1920 * finalScale);
+
+  N("script", "core.script_inline", { script, heuristic }, 0, 0, heuristic ? "Script (heuristic offline draft)" : "Script (Claude JSON)");
+  N("approve_script", "review.approve_script", { stage: "script" }, 1, 0);
+  N("style", "core.style_preset", { styleId: brief.styleId }, 1, 1);
+  N("timeline", "core.scene_timeline", { fps, width: 1080, height: 1920 }, 2, 0);
+  N("storyboard", "core.storyboard", {}, 3, 1);
+  N("approve_look", "review.approve_look", { stage: "look" }, 4, 1);
+  N("opening", "core.timeline_opening", { seconds: opts.openingSeconds ?? 8 }, 3, 0, "Opening cut");
+  N("preview_render", "core.render_scenes", { scale: previewScale, final: false }, 5, 0, "Render preview");
+  N("preview_assemble", "core.assemble", {}, 6, 0);
+  N("preview_bed", "core.ambient_bed", {}, 6, 1);
+  N("preview_mux", "core.mux", {}, 7, 0);
+  N("approve_preview", "review.approve_preview", { stage: "preview" }, 8, 0);
+  N("final_render", "core.render_scenes", { scale: finalScale, final: true }, 9, 0, "Render final");
+  N("final_assemble", "core.assemble", {}, 10, 0);
+  N("final_bed", "core.ambient_bed", {}, 10, 1);
+  N("final_mux", "core.mux", {}, 11, 0);
+  N("qa", "core.media_qa", { expectWidth: W, expectHeight: H }, 12, 1);
+  N("approve_export", "review.approve_export", { stage: "export" }, 13, 0);
+  N("export", "core.export_bundle", { name: `${slug(brief.title)}-${id.slice(-6).replace(/[^A-Za-z0-9]/g, "x")}` }, 14, 0);
+
+  E("script", "script", "approve_script", "in");
+  E("approve_script", "pass", "timeline", "script"); E("style", "style", "timeline", "style");
+  E("timeline", "timeline", "storyboard", "timeline"); E("style", "style", "storyboard", "style");
+  E("storyboard", "boards", "approve_look", "in");
+  // preview branch: opening only, held behind script + look approvals
+  E("timeline", "timeline", "opening", "timeline");
+  E("opening", "timeline", "preview_render", "timeline"); E("style", "style", "preview_render", "style");
+  for (const a of CREATOR_GATE_EDGES.previewRender) E(a, "approval", "preview_render", "gate");
+  E("preview_render", "segments", "preview_assemble", "segments");
+  E("opening", "timeline", "preview_bed", "timeline");
+  E("preview_assemble", "video", "preview_mux", "video"); E("preview_bed", "audio", "preview_mux", "audio");
+  E("preview_mux", "video", "approve_preview", "in");
+  // full branch: cannot run without all three approvals
+  E("timeline", "timeline", "final_render", "timeline"); E("style", "style", "final_render", "style");
+  for (const a of CREATOR_GATE_EDGES.finalRender) E(a, "approval", "final_render", "gate");
+  E("final_render", "segments", "final_assemble", "segments");
+  E("timeline", "timeline", "final_bed", "timeline");
+  E("final_assemble", "video", "final_mux", "video"); E("final_bed", "audio", "final_mux", "audio");
+  E("final_mux", "video", "qa", "video"); E("timeline", "timeline", "qa", "timeline");
+  E("final_mux", "video", "approve_export", "in");
+  E("final_mux", "video", "export", "video"); E("timeline", "timeline", "export", "timeline"); E("qa", "report", "export", "qa"); E("style", "style", "export", "style");
+  for (const a of CREATOR_GATE_EDGES.export) E(a, "approval", "export", "gate");
+
+  const meta: CreatorMeta = { template: "creator.faceless-cpu@1", heuristic, scriptSource: heuristic ? "heuristic-offline" : "claude-json", title: brief.title, idea: brief.idea, language: brief.language, durationSeconds: Math.round(script.totalFrames / fps), styleId: brief.styleId, finalScale };
+  return { schemaVersion: 1, id, revision: 1, name: brief.title, nodes, edges, outputs: [{ nodeId: "export", port: "export" }], meta } as CreatorWorkflow;
+}

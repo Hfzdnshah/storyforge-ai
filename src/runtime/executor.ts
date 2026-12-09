@@ -6,7 +6,7 @@ import type { Workflow, NodeStatus, AssetRef } from "../schema/index.js";
 
 export function stable(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
-  if (v && typeof v === "object") return `{${Object.keys(v as any).sort().map(k => `${JSON.stringify(k)}:${stable((v as any)[k])}`).join(",")}}`;
+  if (v && typeof v === "object") return `{${Object.keys(v as any).filter(k => (v as any)[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${stable((v as any)[k])}`).join(",")}}`;
   return JSON.stringify(v) ?? "null";
 }
 export const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");

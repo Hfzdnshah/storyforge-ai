@@ -20,9 +20,9 @@ export function rawEncoder(out: string, w: number, h: number, fps: number, crf =
   const p = spawn("ffmpeg", args, { stdio: ["pipe", "ignore", "pipe"], signal }); let err = "";
   p.stderr.on("data", d => (err = (err + d).slice(-4000)));
   const closed = new Promise<void>((res, rej) => { p.on("error", rej); p.on("close", c => c === 0 ? res() : rej(new Error(`ffmpeg exited ${c}: ${err}`))); });
-  closed.catch(() => {});
+  closed.catch(() => {}); p.stdin.on("error", () => {});
   return {
-    async write(buf: Buffer) { if (!p.stdin.write(buf)) await new Promise<void>(r => p.stdin.once("drain", r)); },
+    async write(buf: Buffer) { if (!p.stdin.write(buf)) await new Promise<void>(r => { p.stdin.once("drain", r); p.once("close", () => r()); }); },
     async end() { p.stdin.end(); await closed; if (!fs.existsSync(out)) throw new Error("no output"); }, abort() { p.kill("SIGKILL"); },
   };
 }

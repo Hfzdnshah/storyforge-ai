@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "sf": "tsx src/cli/index.ts",
+    "api": "tsx src/api/main.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

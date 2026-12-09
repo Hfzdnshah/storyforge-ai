@@ -1,5 +1,8 @@
 import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url"; import { z } from "zod";
 import type { StyleSpec, StyleRenderer } from "./types.js"; import { sf01 } from "./sf01.js";
+import { sf02 } from "./sf02.js";
+import { sf03 } from "./sf03.js";
+import { sf04 } from "./sf04.js";
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const StyleSchema = z.object({
   id: z.string(), version: z.number().int(), name: z.string(), category: z.string(), tags: z.array(z.string()), rendererKey: z.string(),
@@ -10,6 +13,9 @@ export const StyleSchema = z.object({
 const renderers = new Map<string, StyleRenderer>();
 export function registerRenderer(r: StyleRenderer) { renderers.set(r.key, r); }
 registerRenderer(sf01);
+registerRenderer(sf02);
+registerRenderer(sf03);
+registerRenderer(sf04);
 export function getRenderer(key: string): StyleRenderer | undefined { return renderers.get(key); }
 export function loadStyles(dir = path.resolve(here, "../../presets")): StyleSpec[] {
   const out: StyleSpec[] = [];

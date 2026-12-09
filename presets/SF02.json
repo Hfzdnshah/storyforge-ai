@@ -1,0 +1,12 @@
+{
+  "id": "SF02", "version": 1, "name": "Midnight Dossiers", "category": "Mystery",
+  "tags": ["mystery", "noir", "slate", "amber", "evidence", "suspense"],
+  "rendererKey": "sf02-midnight-dossiers",
+  "palette": { "slate": "#1c2738", "ink": "#0b101a", "amber": "#ffb347", "paper": "#e8dcc0", "string": "#d9503f", "captionPlate": "#0b101a", "captionText": "#ffe9c2" },
+  "typography": { "family": "Inter", "size": 60, "weight": 700 },
+  "caption": { "position": "bottom", "maxLines": 3, "safeMargins": { "side": 0.08, "top": 0.12, "bottom": 0.2 } },
+  "motion": { "tempo": 1.1, "transitionFrames": 4 },
+  "license": "StoryForge original, procedural; fonts: Inter (SIL OFL 1.1)",
+  "description": "Slate-blue night scenes with amber clue highlights, pinned evidence cards, red string, searchlight sweeps and hard suspense cuts.",
+  "recommendedUse": "Mysteries, true-crime style explainers, reveals and twists", "complexity": "medium"
+}

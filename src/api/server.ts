@@ -1,0 +1,141 @@
+import fs from "node:fs"; import path from "node:path";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import fastifyStatic from "@fastify/static";
+import { z } from "zod";
+import "../nodes/index.js";
+import { RunStore, listNodes } from "../runtime/index.js";
+import { loadStyles } from "../renderer/styles.js";
+import { run as runCmd } from "../renderer/ffmpeg.js";
+import { StudioService } from "./service.js";
+import { RunQueue } from "./queue.js";
+import { ApiError, conflict, invalid, notFound } from "./errors.js";
+
+export interface ServerOptions { dataRoot: string; projectRoot?: string; webDist?: string; logger?: boolean; policy?: { requireApprovals: boolean; requiredGates: number; requiredGatesExport: number } }
+export interface StudioServer { app: FastifyInstance; store: RunStore; service: StudioService; queue: RunQueue; recovered: string[]; close(): Promise<void> }
+
+const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+const hostOf = (h?: string) => (h ?? "").replace(/:\d+$/, "").toLowerCase();
+const parse = <T extends z.ZodTypeAny>(schema: T, v: unknown): z.infer<T> => {
+  const r = schema.safeParse(v); if (!r.success) throw invalid("invalid request", { issues: r.error.issues.map(i => ({ path: i.path.join("."), message: i.message })) }); return r.data;
+};
+const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
+
+export async function createServer(o: ServerOptions): Promise<StudioServer> {
+  const dataRoot = path.resolve(o.dataRoot); const store = new RunStore(dataRoot); const service = new StudioService(store, dataRoot);
+  const recovered = service.recover().interruptedRuns;
+  const queue = new RunQueue(service, o.projectRoot ?? process.cwd(), o.policy);
+  const app = Fastify({ logger: o.logger ?? false, bodyLimit: 8 * 1024 * 1024 });
+
+  // local-only guard: reject foreign Host (DNS rebinding) and foreign Origin on any request
+  app.addHook("onRequest", async (req) => {
+    if (!LOCAL_HOSTS.has(hostOf(req.headers.host))) throw new ApiError(403 as any, "BAD_REQUEST", "this API only answers local requests");
+    const origin = req.headers.origin;
+    if (origin) { let h = ""; try { h = new URL(origin).hostname.toLowerCase(); } catch { /* invalid */ } if (!LOCAL_HOSTS.has(h)) throw new ApiError(403 as any, "BAD_REQUEST", "cross-origin requests are not allowed"); }
+  });
+  app.setErrorHandler((err: any, _req, reply) => {
+    if (err instanceof ApiError) return reply.status(err.status).send(err.toJSON());
+    if (err?.statusCode && err.statusCode < 500) return reply.status(err.statusCode).send({ code: err.statusCode === 413 ? "BAD_REQUEST" : "BAD_REQUEST", message: String(err.message) });
+    app.log.error(err); return reply.status(500).send({ code: "INTERNAL", message: "internal error" });
+  });
+  app.setNotFoundHandler((req, reply) => {
+    if (req.method === "GET" && !req.url.startsWith("/api/") && o.webDist && fs.existsSync(path.join(o.webDist, "index.html"))) return reply.type("text/html").send(fs.createReadStream(path.join(o.webDist, "index.html")));
+    return reply.status(404).send({ code: "NOT_FOUND", message: `no route ${req.method} ${req.url.split("?")[0]}` });
+  });
+
+  // ---- system ----
+  let ffmpegProbe: Promise<{ ok: boolean; version?: string }> | undefined;
+  const probeFfmpeg = () => ffmpegProbe ??= runCmd("ffmpeg", ["-version"]).then(r => ({ ok: r.code === 0, version: r.stdout.split("\n")[0] })).catch(() => ({ ok: false }));
+  app.get("/api/health", async () => ({ ok: true, node: process.version, ffmpeg: await probeFfmpeg(), queue: { depth: queue.depth }, nodeTypes: listNodes().length, styles: loadStyles().length, recoveredInterruptedRuns: recovered.length, integrations: { comfy: "not_probed", publishing: "not_configured" } }));
+  app.get("/api/styles", async () => loadStyles().map(s => ({ id: s.id, name: s.name, category: s.category, version: s.version, tags: s.tags, description: s.description, recommendedUse: s.recommendedUse, complexity: s.complexity, license: s.license, palette: s.palette })));
+  app.get("/api/node-types", async () => service.nodeTypes());
+
+  // ---- workflows ----
+  const revQ = (q: any) => (q?.revision !== undefined ? parse(z.coerce.number().int().min(1), q.revision) : undefined);
+  app.get("/api/workflows", async () => service.listWorkflows());
+  app.post("/api/workflows", async (req, reply) => reply.status(201).send(service.createWorkflow(req.body)));
+  app.post("/api/workflows/import", async (req, reply) => reply.status(201).send(service.importWorkflow(req.body)));
+  app.get("/api/workflows/:id", async (req) => service.getWorkflow((req.params as any).id, revQ(req.query)));
+  app.patch("/api/workflows/:id", async (req) => service.patchWorkflow((req.params as any).id, req.body));
+  app.get("/api/workflows/:id/revisions", async (req) => service.listRevisions((req.params as any).id));
+  app.get("/api/workflows/:id/export", async (req, reply) => {
+    const { workflow, stripped } = service.exportWorkflow((req.params as any).id, revQ(req.query));
+    reply.header("content-disposition", `attachment; filename="${String((workflow as any).name).replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 60)}.workflow.json"`);
+    if (stripped.length) reply.header("x-sf-stripped", String(stripped.length));
+    return workflow;
+  });
+  app.post("/api/workflows/:id/validate", async (req) => service.validate((req.params as any).id, revQ({ revision: (req.body as any)?.revision ?? (req.query as any)?.revision })));
+  const RunBody = z.object({ revision: z.number().int().min(1).optional(), targets: z.array(z.string()).max(200).optional() }).strict();
+  app.post("/api/workflows/:id/runs", async (req, reply) => {
+    const b = parse(RunBody, req.body ?? {}); const id = (req.params as any).id; service.getWorkflow(id, b.revision);
+    const runId = queue.enqueue(id, b.revision, b.targets ?? []);
+    return reply.status(202).send({ runId, status: "queued", workflowId: id, revision: service.runView(runId, false).revision });
+  });
+  app.get("/api/workflows/:id/runs", async (req) => { service.getWorkflow((req.params as any).id); return service.listRuns((req.params as any).id); });
+
+  // ---- runs ----
+  app.get("/api/runs/:id", async (req) => service.runView((req.params as any).id));
+  app.get("/api/runs/:id/events", async (req) => {
+    const after = parse(z.coerce.number().int().min(0).default(0), (req.query as any)?.after); const events = service.events((req.params as any).id, after);
+    return { events, last: events.length ? events[events.length - 1].seq : after, status: service.runView((req.params as any).id, false).status };
+  });
+  app.get("/api/runs/:id/stream", async (req: FastifyRequest, reply: FastifyReply) => {
+    const id = (req.params as any).id; service.runView(id, false);
+    let last = parse(z.coerce.number().int().min(0).default(0), (req.query as any)?.after ?? req.headers["last-event-id"]);
+    reply.hijack(); const res = reply.raw;
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    let closed = false; req.raw.on("close", () => { closed = true; });
+    while (!closed) {
+      const evs = service.events(id, last); for (const e of evs) { res.write(`id: ${e.seq}\nevent: ${e.kind}\ndata: ${JSON.stringify(e)}\n\n`); last = e.seq; }
+      const st = service.runView(id, false).status;
+      if (!evs.length && (TERMINAL.has(st) || st === "waiting_approval")) { res.write(`event: end\ndata: ${JSON.stringify({ status: st })}\n\n`); break; }
+      if (!evs.length) await new Promise(r => setTimeout(r, 200));
+    }
+    res.end();
+  });
+  app.post("/api/runs/:id/cancel", async (req, reply) => { const s = queue.cancel((req.params as any).id); return reply.status(202).send({ runId: (req.params as any).id, status: s }); });
+  const ApproveBody = z.object({ nodeId: z.string().min(1), artifactHash: z.string().min(8).max(128), decision: z.enum(["approve", "reject"]), actor: z.string().min(1).max(80) }).strict();
+  app.post("/api/runs/:id/approve", async (req, reply) => {
+    const id = (req.params as any).id; const b = parse(ApproveBody, req.body); const run = service.runView(id);
+    if (run.continuedBy) throw conflict("INVALID_TRANSITION", `run was already continued by ${run.continuedBy}; approve there`, { continuedBy: run.continuedBy });
+    const node = run.nodes!.find(n => n.nodeId === b.nodeId); if (!node) throw notFound("node run", `${id}/${b.nodeId}`);
+    if (node.status !== "waiting_approval") throw conflict("INVALID_TRANSITION", `node ${b.nodeId} is ${node.status}, not waiting_approval`);
+    if (node.artifactHash !== b.artifactHash) throw conflict("STALE_APPROVAL", "artifact hash does not match the artifact currently awaiting approval; review the current artifact", { currentArtifactHash: node.artifactHash });
+    store.addApproval(id, b.nodeId, b.artifactHash, b.decision, b.actor);
+    const continuedRunId = queue.continueRun(id);
+    return reply.status(202).send({ runId: id, nodeId: b.nodeId, decision: b.decision, continuedRunId });
+  });
+  app.get("/api/runs/:id/nodes/:nodeId", async (req) => service.nodeDetail((req.params as any).id, (req.params as any).nodeId));
+
+  // ---- assets (content-addressed, Range supported) ----
+  const assetHandler = async (req: FastifyRequest, reply: FastifyReply) => {
+    const a = service.findAsset((req.params as any).sha); const range = req.headers.range;
+    reply.header("accept-ranges", "bytes").header("content-type", a.mime).header("cache-control", "private, max-age=31536000, immutable").header("etag", `"${(req.params as any).sha}"`).header("x-content-type-options", "nosniff");
+    let start = 0, end = a.size - 1, status = 200;
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      if (!m || (m[1] === "" && m[2] === "")) throw new ApiError(416 as any, "RANGE_NOT_SATISFIABLE", "malformed Range header");
+      if (m[1] === "") { const n = Number(m[2]); if (n === 0) { reply.header("content-range", `bytes */${a.size}`); throw new ApiError(416 as any, "RANGE_NOT_SATISFIABLE", "empty suffix range"); } start = Math.max(0, a.size - n); }
+      else { start = Number(m[1]); if (m[2] !== "") end = Math.min(Number(m[2]), a.size - 1); }
+      if (start > end || start >= a.size) { reply.header("content-range", `bytes */${a.size}`); throw new ApiError(416 as any, "RANGE_NOT_SATISFIABLE", `range not satisfiable for size ${a.size}`); }
+      status = 206; reply.header("content-range", `bytes ${start}-${end}/${a.size}`);
+    }
+    reply.status(status).header("content-length", end - start + 1);
+    return reply.send(fs.createReadStream(a.abs, { start, end }));
+  };
+  app.get("/api/assets/:sha/content", assetHandler);
+
+  // ---- creator ----
+  const CreatorOpts = z.object({ finalScale: z.number().min(0.25).max(1).optional(), previewScale: z.number().min(0.25).max(1).optional(), openingSeconds: z.number().min(2).max(15).optional() }).strict();
+  app.post("/api/creator/projects", async (req, reply) => {
+    const body: any = req.body ?? {}; const brief = body.brief ?? body; const opts = body.options ? parse(CreatorOpts, body.options) : {};
+    const { projectId, workflowId, revision, heuristic, workflow } = service.createCreatorProject(brief, opts);
+    return reply.status(201).send({ projectId, workflowId, revision, heuristic, nodeCount: workflow.nodes.length, openInStudio: `/studio/${workflowId}` });
+  });
+  app.get("/api/creator/projects/:id", async (req) => service.getCreatorProject((req.params as any).id));
+  app.patch("/api/creator/projects/:id", async (req) => { const b: any = req.body ?? {}; return service.updateCreatorProject((req.params as any).id, b.brief, parse(z.number().int().min(1), b.expectedRevision)); });
+
+  // ---- static web UI (if built) ----
+  if (o.webDist && fs.existsSync(path.join(o.webDist, "index.html"))) await app.register(fastifyStatic, { root: path.resolve(o.webDist), wildcard: false, index: ["index.html"] });
+  await app.ready();
+  return { app, store, service, queue, recovered, close: async () => { await queue.close(); await app.close(); } };
+}

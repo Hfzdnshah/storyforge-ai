@@ -1,0 +1,12 @@
+{
+  "id": "SF03", "version": 1, "name": "Circuit Chalk", "category": "Explainer",
+  "tags": ["chalkboard", "mint", "diagram", "arrows", "explainer", "technical"],
+  "rendererKey": "sf03-circuit-chalk",
+  "palette": { "board": "#17262a", "mint": "#7ff0c8", "chalk": "#e9f4ee", "yellow": "#ffe08a", "coral": "#ff8f80", "captionPlate": "#0d1719", "captionText": "#e9fff6" },
+  "typography": { "family": "Inter", "size": 60, "weight": 700 },
+  "caption": { "position": "bottom", "maxLines": 3, "safeMargins": { "side": 0.08, "top": 0.12, "bottom": 0.2 } },
+  "motion": { "tempo": 1, "transitionFrames": 6 },
+  "license": "StoryForge original, procedural; fonts: Inter (SIL OFL 1.1)",
+  "description": "Dark chalkboard with hand-wobbled mint diagrams: animated draw-on paths, arrows, nodes and label callouts.",
+  "recommendedUse": "Explainers, how-it-works, tech and process stories", "complexity": "medium"
+}

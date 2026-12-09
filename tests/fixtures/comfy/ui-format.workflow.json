@@ -1,0 +1,1 @@
+{ "last_node_id": 9, "last_link_id": 9, "nodes": [ { "id": 3, "type": "KSampler", "pos": [0, 0], "widgets_values": [1, "randomize", 20, 8, "euler", "normal", 1] } ], "links": [], "groups": [], "config": {}, "extra": {}, "version": 0.4 }
