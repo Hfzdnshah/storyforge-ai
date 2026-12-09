@@ -41,14 +41,14 @@ export const draftToScript = (d: z.infer<typeof Draft>, brief: { title: string; 
 };
 
 /** Writes a script with a local model. Output is validated; one retry on malformed JSON; failures are explicit (never a silent fallback). */
-export async function generateScript(o: { url: string; model: string; title: string; idea: string; language: "en" | "ms"; durationSeconds: number; fps?: number }) {
+export async function generateScript(o: { url: string; model: string; title: string; idea: string; language: "en" | "ms"; durationSeconds: number; fps?: number; /** extra plain-text context (e.g. a series bible) */ context?: string }) {
   if (!o.model) throw new OllamaError("NO_MODEL", "Pick an Ollama model in Engines first");
   const base = checkOllamaUrl(o.url); const scenes = o.durationSeconds <= 15 ? 5 : o.durationSeconds <= 30 ? 7 : 10; const lang = o.language === "ms" ? "Bahasa Melayu" : "English";
   const system = `You write short vertical-video story scripts. Reply with JSON only: {"hooks":["..."],"scenes":[{"narration":"...","captionText":"...","visualDescription":"..."}]}. Exactly ${scenes} scenes. narration and captionText in ${lang}; narration 8-25 words; captionText a short readable line; visualDescription is an English image prompt describing one still picture (subject, setting, light), no text in the image. Keep a consistent main character across scenes.`;
   let last = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await http(base, "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, timeoutMs: 180_000,
-      body: JSON.stringify({ model: o.model, stream: false, format: "json", options: { temperature: 0.7 }, messages: [{ role: "system", content: system }, { role: "user", content: `Title: ${o.title}\nIdea: ${o.idea}\nTarget length: ${o.durationSeconds} seconds.` }] }) });
+      body: JSON.stringify({ model: o.model, stream: false, format: "json", options: { temperature: 0.7 }, messages: [{ role: "system", content: system }, { role: "user", content: `${o.context ? o.context + "\n\n" : ""}Title: ${o.title}\nIdea: ${o.idea}\nTarget length: ${o.durationSeconds} seconds.` }] }) });
     if (r.status === 404) throw new OllamaError("NO_MODEL", `Ollama has no model "${o.model}". Run: ollama pull ${o.model}`);
     if (r.status !== 200) throw new OllamaError("HTTP", `Ollama answered ${r.status}: ${r.text.slice(0, 200)}`);
     last = String(r.json?.message?.content ?? "");

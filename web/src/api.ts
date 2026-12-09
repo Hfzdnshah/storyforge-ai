@@ -67,6 +67,14 @@ export const api = {
     const res = await fetch(`/api/voice/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
     const data: any = await res.json().catch(() => ({})); if (!res.ok) throw new ApiError(res.status, data?.code ?? "ERROR", data?.message ?? `HTTP ${res.status}`, data); return data;
   },
+  seriesList: () => get<{ series: { id: string; name: string; episodes: number }[] }>("/api/series"),
+  seriesCreate: (name: string, bible: SeriesBibleApi) => post<SeriesApi>("/api/series", { name, bible }),
+  series: (id: string) => get<SeriesApi & { episodes: SeriesEpisodeApi[] }>(`/api/series/${id}`),
+  seriesSave: (id: string, name: string, bible: SeriesBibleApi) => call<SeriesApi>("PUT", `/api/series/${id}`, { name, bible }),
+  seriesAddEpisodes: (id: string, episodes: { title: string; idea: string }[], scriptEngine?: string) => post<{ results: ({ ok: true; episode: SeriesEpisodeApi } | { ok: false; title: string; error: string })[] }>(`/api/series/${id}/episodes`, { episodes, ...(scriptEngine ? { scriptEngine } : {}) }),
+  seriesEpisodeSave: (id: string, eid: string, body: { title?: string; metadata?: { description: string; hashtags: string[]; notes: string } }) => patch<SeriesEpisodeApi>(`/api/series/${id}/episodes/${eid}`, body),
+  seriesStart: (id: string) => post<{ started: unknown[]; skipped: { episode: number; reason: string }[] }>(`/api/series/${id}/queue/start`),
+  seriesCancel: (id: string) => post<{ cancelled: unknown[] }>(`/api/series/${id}/queue/cancel`),
   createCreator: (body: unknown) => post<{ projectId: string; workflowId: string; revision: number; heuristic: boolean; nodeCount: number }>("/api/creator/projects", body),
   editScenes: (projectId: string, expectedRevision: number, ops: SceneOp[]) => post<{ revision: number; workflow: Workflow }>(`/api/creator/projects/${projectId}/scenes`, { expectedRevision, ops }),
   providers: () => get<{ providers: ProviderStatus[]; settings: EngineSettings }>("/api/providers"),
@@ -81,3 +89,7 @@ export const api = {
 export const assetUrl = (a: Pick<AssetRef, "sha256">) => `/api/assets/${a.sha256}/content`;
 export const fmtMs = (ms?: number) => (ms === undefined ? "" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 export const errMsg = (e: unknown) => (e instanceof ApiError ? `${e.code}: ${e.message}` : String((e as any)?.message ?? e));
+
+export interface SeriesBibleApi { premise: string; tone?: string; language: "en" | "ms"; styleId: string; durationSeconds: 15 | 30 | 60; characters: { name: string; look: string; notes?: string }[]; rules: string[]; hashtags: string[]; callToAction?: string; voice?: { engine: "espeak-ng" | "piper" } }
+export interface SeriesApi { id: string; name: string; bible: SeriesBibleApi }
+export interface SeriesEpisodeApi { id: string; number: number; title: string; idea: string; projectId: string; workflowId: string; metadata: { description: string; hashtags: string[]; notes: string }; run: null | { id: string; status: string; waitingFor?: string; error?: string } }

@@ -12,6 +12,7 @@ import { StudioService } from "./service.js";
 import { RunQueue } from "./queue.js";
 import { PublishingService, PublishingStore, createZernioProvider, registerPublishingRoutes } from "../publishing/index.js";
 import type { PublishingProvider } from "../publishing/provider.js";
+import { registerSeriesRoutes } from "../series/routes.js";
 import { ApiError, conflict, invalid, notFound } from "./errors.js";
 
 export interface ServerOptions { dataRoot: string; projectRoot?: string; webDist?: string; logger?: boolean; /** publishing: dry-run unless STORYFORGE_PUBLISH_LIVE=1 (and then still needs owner consent). Tests inject a mock provider. */ publishing?: { provider?: PublishingProvider; service?: PublishingService }; policy?: { requireApprovals: boolean; requiredGates: number; requiredGatesExport: number } }
@@ -165,6 +166,7 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
   const live = process.env.STORYFORGE_PUBLISH_LIVE === "1";
   const publishing = o.publishing?.service ?? new PublishingService(o.publishing?.provider ?? createZernioProvider({ liveWrites: live }), { dataRoot, liveWrites: live });
   registerPublishingRoutes(app, { service: publishing });
+  registerSeriesRoutes(app, { service, queue, dataRoot });
 
   // ---- static web UI (if built) ----
   if (o.webDist && fs.existsSync(path.join(o.webDist, "index.html"))) await app.register(fastifyStatic, { root: path.resolve(o.webDist), wildcard: false, index: ["index.html"] });

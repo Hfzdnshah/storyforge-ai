@@ -188,7 +188,21 @@ async function startApi() {
       await shot("11-studio-small-graph-run");
     });
 
+    await step("series: bible, batch add, queue stops at the first approval gate", async () => {
+      await page.goto(base + "/series"); await page.getByLabel("Series name").fill("E2E Lanterns"); await page.getByLabel("Premise").fill("A courier and a lantern tell the truth."); await page.getByLabel("Characters").fill("Mira: young courier, red scarf");
+      await page.getByLabel("Length").selectOption("15"); await page.getByTestId("bible-save").click(); await page.getByTestId("series-detail").waitFor();
+      await page.getByLabel("New episodes").fill("First glow | The lantern glows in the rain\nA small lie | Mira hides a broken parcel"); await page.getByTestId("add-episodes").click();
+      await page.locator('[data-testid=episode-row]').nth(1).waitFor(); await shot("11-series-episodes");
+      const pubBefore = (await J("GET", "/api/publishing/jobs")).body.jobs.length; await page.getByTestId("queue-start").click();
+      await page.waitForFunction(() => [...document.querySelectorAll("[data-testid=episode-row]")].length === 2 && [...document.querySelectorAll("[data-testid=episode-row]")].every(r => r.getAttribute("data-status") === "waiting_approval"), null, { timeout: 90000 });
+      await shot("12-series-queue-waiting-review");
+      const list = await J("GET", "/api/series"); const sid = list.body.series.find(x => x.name === "E2E Lanterns").id; const g = (await J("GET", `/api/series/${sid}`)).body;
+      assert(g.episodes.every(e => e.run.waitingFor === "approve_script"), "queue never passes the first approval gate");
+      const pubs = await J("GET", "/api/publishing/jobs"); assert(pubs.body.jobs.length === pubBefore, "the queue created no publishing job");
+    });
+
     assert(!consoleErrors.some(e => !/favicon|status of 422/.test(e)), "browser console errors: " + consoleErrors.join(" | "));
+
     console.log(`\nALL ${results.length} STEPS PASSED in ${((Date.now() - t0) / 1000).toFixed(1)} s. screenshots: ${shots}`);
   } catch (e) { console.error("\nE2E FAILED:", e.message, "\nscreenshots:", shots); process.exitCode = 1; }
   finally { await browser?.close(); api.kill("SIGTERM"); setTimeout(() => process.exit(process.exitCode ?? 0), 500); }
