@@ -25,6 +25,7 @@ describe("validation", () => {
     expect(validateWorkflow(W([N("a", "test.num"), N("b", "test.num"), N("c", "test.add")], [E("1", "a", "out", "c", "a"), E("2", "b", "out", "c", "a")])).issues.map(i => i.code)).toContain("CARDINALITY");
   });
   it("rejects > 200 nodes", () => { expect(validateWorkflow(W(Array.from({ length: 201 }, (_, i) => N("n" + i, "test.num")), [])).ok).toBe(false); });
+  it("accepts the M1 voice fixture", () => { expect(validateWorkflow(JSON.parse(fs.readFileSync("tests/fixtures/m1-voice.workflow.json", "utf8"))).ok).toBe(true); });
   it("accepts the M1 fixture", () => { expect(validateWorkflow(JSON.parse(fs.readFileSync("tests/fixtures/m1-render.workflow.json", "utf8"))).ok).toBe(true); });
 });
 
