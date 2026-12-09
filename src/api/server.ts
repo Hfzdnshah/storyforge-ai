@@ -159,6 +159,7 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
     return reply.status(201).send({ projectId, workflowId, revision, heuristic, nodeCount: workflow.nodes.length, openInStudio: `/studio/${workflowId}` });
   });
   app.get("/api/creator/projects/:id", async (req) => service.getCreatorProject((req.params as any).id));
+  app.get("/api/creator/projects/:id/platform-fit", async (req) => service.platformFit((req.params as any).id));
   app.post("/api/creator/projects/:id/scenes", async (req) => service.editCreatorScenes((req.params as any).id, req.body ?? {}));
   app.patch("/api/creator/projects/:id", async (req) => { const b: any = req.body ?? {}; return service.updateCreatorProject((req.params as any).id, b.brief, parse(z.number().int().min(1), b.expectedRevision)); });
 

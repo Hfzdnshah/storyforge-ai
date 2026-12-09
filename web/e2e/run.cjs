@@ -85,6 +85,9 @@ async function startApi() {
     });
 
     await step("creator: final video plays and serves HTTP Range", async () => {
+      await page.getByTestId("platform-fit").waitFor({ timeout: 15000 });
+      const fit = (await J("GET", `/api/creator/projects/${projectId}/platform-fit`)).body; assert(fit.rendered === true && fit.platforms.length === 3 && fit.platforms.every(f => f.problems.length === 0), "rendered 15 s draft fits all three platforms: " + JSON.stringify(fit.platforms.map(f => f.problems)));
+      assert((await page.getByTestId("fit-tiktok").getAttribute("data-status")) !== "blocked", "tiktok chip shown");
       await page.getByTestId("final-video").waitFor({ timeout: 120000 });
       await page.waitForFunction(() => { const v = document.querySelector('[data-testid=final-video] video'); return v && v.readyState >= 1; }, null, { timeout: 30000 });
       const info = await page.evaluate(async () => { const v = document.querySelector("[data-testid=final-video] video"); const r = await fetch(v.currentSrc, { headers: { Range: "bytes=0-99" } }); return { dur: v.duration, w: v.videoWidth, h: v.videoHeight, status: r.status, cr: r.headers.get("content-range"), len: (await r.arrayBuffer()).byteLength }; });

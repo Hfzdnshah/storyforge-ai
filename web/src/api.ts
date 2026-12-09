@@ -75,6 +75,7 @@ export const api = {
   seriesEpisodeSave: (id: string, eid: string, body: { title?: string; metadata?: { description: string; hashtags: string[]; notes: string } }) => patch<SeriesEpisodeApi>(`/api/series/${id}/episodes/${eid}`, body),
   seriesStart: (id: string) => post<{ started: unknown[]; skipped: { episode: number; reason: string }[] }>(`/api/series/${id}/queue/start`),
   seriesCancel: (id: string) => post<{ cancelled: unknown[] }>(`/api/series/${id}/queue/cancel`),
+  platformFit: (id: string) => get<{ rendered: boolean; platforms: PlatformFitApi[] }>(`/api/creator/projects/${id}/platform-fit`),
   createCreator: (body: unknown) => post<{ projectId: string; workflowId: string; revision: number; heuristic: boolean; nodeCount: number }>("/api/creator/projects", body),
   editScenes: (projectId: string, expectedRevision: number, ops: SceneOp[]) => post<{ revision: number; workflow: Workflow }>(`/api/creator/projects/${projectId}/scenes`, { expectedRevision, ops }),
   providers: () => get<{ providers: ProviderStatus[]; settings: EngineSettings }>("/api/providers"),
@@ -93,3 +94,4 @@ export const errMsg = (e: unknown) => (e instanceof ApiError ? `${e.code}: ${e.m
 export interface SeriesBibleApi { premise: string; tone?: string; language: "en" | "ms"; styleId: string; durationSeconds: 15 | 30 | 60; characters: { name: string; look: string; notes?: string }[]; rules: string[]; hashtags: string[]; callToAction?: string; voice?: { engine: "espeak-ng" | "piper" } }
 export interface SeriesApi { id: string; name: string; bible: SeriesBibleApi }
 export interface SeriesEpisodeApi { id: string; number: number; title: string; idea: string; projectId: string; workflowId: string; metadata: { description: string; hashtags: string[]; notes: string }; run: null | { id: string; status: string; waitingFor?: string; error?: string } }
+export interface PlatformFitApi { platform: "tiktok" | "instagram" | "youtube"; status: "ok" | "warn" | "blocked"; problems: string[]; warnings: string[]; limits: { maxDurationSec: number; maxMB: number; maxHashtags: number; maxCaption: number } }

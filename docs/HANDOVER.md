@@ -12,7 +12,8 @@ Checks: `npm run typecheck`, `npm test`, `npm run e2e` (all green at handover: 2
 3. **Publishing** — Zernio v2 default (`src/publishing/zernio2.ts`, factory `createZernioProvider`); v1 via `ZERNIO_API_VERSION=v1` (Zernio retires v1 2027-03-07). Spec: `docs/spec/PUBLISHING.md`.
 
 4. **Series + batch queue** (`src/series/`, `web/src/Series.tsx`, route `/series`) — series bible (premise, tone, characters, rules, look, language, length, voice, hashtags, CTA) shared by every episode; batch add up to 20 episodes (Ollama scripts: max 5) as normal creator projects; per-episode metadata (caption, hashtags, notes); queue start/cancel runs episodes one at a time and STOPS at each approval gate (never approves, exports or posts). Bible edits apply to new episodes only. API: `/api/series[/:id[/episodes[/:eid]|/queue/start|/queue/cancel]]`.
-5. **Recorded voice import, voice-over, overrun warning, per-scene retry** (see git log).
+5. **Platform fit** (`src/publishing/fit.ts`, `GET /api/creator/projects/:id/platform-fit`, Inspector panel) — per-platform pass/check/blocked against the published limits (duration, size, 9:16, caption, hashtags); estimate from the plan until the final render exists; uses the episode caption/hashtags for series projects. Read-only: it never changes or posts anything.
+6. **Recorded voice import, voice-over, overrun warning, per-scene retry** (see git log).
 
 ## Safety rules (do not weaken)
 Dry-run default. Live = `STORYFORGE_PUBLISH_LIVE=1` + `--live` + owner consent bound to export/metadata/account/platform/visibility/schedule. Token only from env `ZERNIO_API_KEY`, redacted, never in frontend. Ambiguous outcomes reconcile, never resend. No paid/mandatory APIs.

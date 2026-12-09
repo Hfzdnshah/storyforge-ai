@@ -1,3 +1,4 @@
+import { platformFit, type FitMedia, type FitText } from "../publishing/fit.js";
 import crypto from "node:crypto"; import fs from "node:fs"; import path from "node:path";
 import { z } from "zod";
 import { RunStore, validateWorkflow, graphHash, collectAssets, listNodes, getNode, safeJoin, type Issue } from "../runtime/index.js";
@@ -152,6 +153,17 @@ export class StudioService {
     return { projectId: pid, workflowId: p.workflow_id, createdAt: p.created_at, customized: !!workflow.customized, workflow, latestRun: latest ? this.runView(latest) : null, artifacts: this.artifactsOfWorkflow(p.workflow_id), pendingApprovals: latest ? this.pendingApprovals(latest) : [] };
   }
 
+  /** Does this project's video fit TikTok / Instagram / YouTube Shorts? Uses the rendered final file when there is one, otherwise the plan (flagged estimated). */
+  platformFit(pid: string) {
+    const p = this.getCreatorProject(pid); const meta: any = (p.workflow as any).meta ?? {};
+    const fin = p.artifacts.find((a: any) => a.nodeId === "final_mux" && a.asset.mime.startsWith("video/"))?.asset;
+    let media: FitMedia;
+    if (fin) media = { durationMs: fin.durationMs, width: fin.width, height: fin.height, sizeBytes: fin.size };
+    else { const tl: any = (p.workflow.nodes.find(n => n.id === "timeline")?.params) ?? {}; const sc: any = (p.workflow.nodes.find(n => n.id === "script")?.params as any)?.script; const fps = Number(tl.fps) || 30; const k = Number(meta.finalScale) || 1;
+      media = { durationMs: sc?.totalFrames ? Math.round(sc.totalFrames / fps * 1000) : undefined, width: Math.round(1080 * k), height: Math.round(1920 * k), estimated: true }; }
+    let text: FitText = {}; try { const e: any = this.store.db.prepare("SELECT metadata FROM series_episode WHERE project_id=?").get(pid); if (e) { const m = JSON.parse(e.metadata); text = { caption: m.description, hashtags: m.hashtags }; } } catch { /* no series tables yet */ }
+    return { projectId: pid, rendered: !!fin, platforms: platformFit(media, text) };
+  }
   // ---------- runs ----------
   latestRun(workflowId: string): string | undefined {
     const a: any = this.store.db.prepare("SELECT id, created_at FROM run WHERE workflow_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(workflowId);

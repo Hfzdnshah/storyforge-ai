@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ApiError, api, errMsg, type ProviderStatus, type AssetRef, type CreatorProject, type NodeDetail, type NodeRunView, type StyleInfo, type WorkflowSummary } from "./api";
+import { ApiError, api, errMsg, type PlatformFitApi, type ProviderStatus, type AssetRef, type CreatorProject, type NodeDetail, type NodeRunView, type StyleInfo, type WorkflowSummary } from "./api";
 import { AssetView, Badge } from "./shared";
 import type { Nav } from "./App";
 import { Splitter, usePanelSize } from "./Panels";
@@ -181,13 +181,13 @@ function Project({ id, nav, rightW, setRightW }: { id: string; nav: Nav; rightW:
       {p.artifacts.length > 0 && <details className="card"><summary>All artifacts ({p.artifacts.length})</summary><table className="t"><tbody>{p.artifacts.map((a, i) => <tr key={i}><td className="mono">{a.nodeId}</td><td>{a.asset.mime}</td><td className="mono">{a.asset.sha256.slice(0, 12)}</td><td><a href={`/api/assets/${a.asset.sha256}/content`} target="_blank" rel="noreferrer">open</a></td></tr>)}</tbody></table></details>}
     </div>
     <Splitter size={rightW} set={setRightW} side="right" label="Resize inspector" min={240} max={520} />
-    <Inspector ed={ed} frames={frames} framesFresh={framesFresh} sel={sel} setSel={setSel} wf={wf} run={run} gates={GATES.map(g => ({ ...g, state: pending.has(g.node) ? "needs review" : isDone(nodeRuns.get(g.node)?.status) ? "approved" : "not reached" }))} nav={nav} />
+    <Inspector pid={p!.projectId} ed={ed} frames={frames} framesFresh={framesFresh} sel={sel} setSel={setSel} wf={wf} run={run} gates={GATES.map(g => ({ ...g, state: pending.has(g.node) ? "needs review" : isDone(nodeRuns.get(g.node)?.status) ? "approved" : "not reached" }))} nav={nav} />
     </>
   );
 }
 
 /** Context-sensitive properties: the selected scene when one is chosen, otherwise the project. */
-function Inspector({ ed, frames, framesFresh, sel, setSel, wf, run, gates, nav }: { ed: SceneDraftApi; frames: AssetRef[]; framesFresh: boolean; sel: string | null; setSel: (s: string | null) => void; wf: CreatorProject["workflow"]; run: RunLike; gates: { node: string; title: string; state: string }[]; nav: Nav }) {
+function Inspector({ pid, ed, frames, framesFresh, sel, setSel, wf, run, gates, nav }: { pid: string; ed: SceneDraftApi; frames: AssetRef[]; framesFresh: boolean; sel: string | null; setSel: (s: string | null) => void; wf: CreatorProject["workflow"]; run: RunLike; gates: { node: string; title: string; state: string }[]; nav: Nav }) {
   const scene = ed.draft.scenes.find(s => s.id === sel);
   const meta: any = wf.meta ?? {};
   return (
@@ -200,6 +200,7 @@ function Inspector({ ed, frames, framesFresh, sel, setSel, wf, run, gates, nav }
           {run && <tr><td className="muted">Run</td><td className="mono">{run.id}</td></tr>}
         </tbody></table>
         {ed.editable && <div style={{ marginTop: 12 }}><AudioProps a={ed} /></div>}
+        <PlatformFit pid={pid} refreshKey={`${wf.revision}:${(run as any)?.id ?? ""}:${(run as any)?.status ?? ""}`} />
         <h4 className="lbl" style={{ marginTop: 14 }}>Approval steps</h4>
         <ul className="gatelist">{gates.map(g => <li key={g.node}><span className="grow">{g.title}</span><Badge status={g.state === "needs review" ? "waiting_approval" : g.state === "approved" ? "succeeded" : "queued"}>{g.state}</Badge></li>)}</ul>
         <div className="muted" style={{ marginTop: 10 }}>Select a scene in the storyboard or timeline to edit its words, length and look.</div>
@@ -281,4 +282,19 @@ function PublishPanel({ projectId, asset }: { projectId: string; asset: AssetRef
       {results.length > 0 && <table className="t" style={{ marginTop: 10 }} data-testid="publish-results"><tbody>{results.map((r, i) => <tr key={i}><td>{r.account}</td><td data-testid="publish-status">{r.status}{r.error ? `: ${r.error}` : ""}</td><td>{r.preview ? <details><summary>request preview</summary><pre className="json mono">{JSON.stringify(r.preview, null, 1)}</pre></details> : null}</td></tr>)}</tbody></table>}
     </div>
   );
+}
+
+const FIT_LABEL: Record<string, string> = { tiktok: "TikTok", instagram: "Instagram Reels", youtube: "YouTube Shorts" };
+const FIT_BADGE: Record<string, string> = { ok: "succeeded", warn: "waiting_approval", blocked: "failed" };
+/** Does the video fit each platform's published limits? Re-checked whenever the graph or run changes. */
+function PlatformFit({ pid, refreshKey }: { pid: string; refreshKey: string }) {
+  const [fit, setFit] = useState<{ rendered: boolean; platforms: PlatformFitApi[] } | null>(null);
+  useEffect(() => { let live = true; api.platformFit(pid).then(r => { if (live) setFit(r); }).catch(() => { if (live) setFit(null); }); return () => { live = false; }; }, [pid, refreshKey]);
+  if (!fit) return null;
+  return (<div data-testid="platform-fit" style={{ marginTop: 14 }}>
+    <h4 className="lbl">Platform fit {!fit.rendered && <span className="muted">(estimate until the final render)</span>}</h4>
+    <ul className="gatelist">{fit.platforms.map(f => <li key={f.platform} data-testid={`fit-${f.platform}`} data-status={f.status} title={[...f.problems, ...f.warnings].join("\n") || `Within the ${f.limits.maxDurationSec}s / ${f.limits.maxMB} MB limits`}>
+      <span className="grow">{FIT_LABEL[f.platform]}</span><Badge status={FIT_BADGE[f.status]}>{f.status === "ok" ? "fits" : f.status === "warn" ? "check" : "won't post"}</Badge></li>)}</ul>
+    {fit.platforms.filter(f => f.problems.length).map(f => <div key={f.platform} className="muted" style={{ marginTop: 4 }}>{FIT_LABEL[f.platform]}: {f.problems[0]}</div>)}
+  </div>);
 }
