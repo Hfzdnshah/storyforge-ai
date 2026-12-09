@@ -23,6 +23,15 @@ describe("creator template A", () => {
     expect(edgesTo(wf, "approve_look", "in")).toEqual(["storyboard"]); expect(edgesTo(wf, "approve_preview", "in")).toEqual(["preview_mux"]); expect(edgesTo(wf, "qa", "video")).toEqual(["final_mux"]); expect(edgesTo(wf, "export", "qa")).toEqual(["qa"]);
     expect(wf.outputs).toEqual([{ nodeId: "export", port: "export" }]);
   });
+  it("voice-over option inserts TTS + align + mix nodes on both branches and keeps gates", () => {
+    const wf = compileCreatorWorkflow({ ...brief, voice: { engine: "espeak-ng", wpm: 140 } }); const v = validateWorkflow(wf); expect(v.issues.filter(i => i.level === "error")).toEqual([]);
+    expect(wf.meta.voice).toBe("espeak-ng"); expect(wf.nodes.find(n => n.id === "final_voice")!.params).toMatchObject({ engine: "espeak-ng", wpm: 140 });
+    expect(edgesTo(wf, "preview_render", "timeline")).toEqual(["preview_align"]); expect(edgesTo(wf, "final_render", "timeline")).toEqual(["final_align"]); expect(edgesTo(wf, "export", "timeline")).toEqual(["final_align"]);
+    expect(edgesTo(wf, "final_mux", "audio")).toEqual(["final_mixv"]); expect(edgesTo(wf, "final_mixv", "bed")).toEqual(["final_bed"]); expect(edgesTo(wf, "preview_mux", "audio")).toEqual(["preview_mixv"]);
+    expect(edgesTo(wf, "final_render", "gate")).toEqual(["approve_look", "approve_preview", "approve_script"]);
+    expect(compileCreatorWorkflow(brief).nodes.some(n => n.type === "voice.tts_local")).toBe(false);
+    expect(() => compileCreatorWorkflow({ ...brief, voice: { engine: "espeak-ng", voice: "en; rm -rf /" } })).toThrow();
+  });
   it("heuristic fallback is labelled and splits duration into 5 scenes", () => {
     const wf = compileCreatorWorkflow({ ...brief, durationSeconds: 30, language: "ms" }); expect(wf.meta).toMatchObject({ heuristic: true, scriptSource: "heuristic-offline", durationSeconds: 30, language: "ms" });
     const sn = wf.nodes.find(n => n.id === "script")!; expect(sn.params.heuristic).toBe(true); expect(sn.label).toMatch(/heuristic/i);

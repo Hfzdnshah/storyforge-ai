@@ -150,7 +150,7 @@ export function Timeline({ a, sel, setSel }: { a: SceneDraftApi; sel: string | n
         <div className="tl-track">{(() => { let acc = 0; return draft.scenes.map(s => { const left = acc; acc += s.targetFrames; return <div key={s.id} className={`clip cap ${sel === s.id ? "sel" : ""}`} style={{ left: px(left), width: px(s.targetFrames) }} onClick={() => setSel(s.id)}><span className="ell">{s.captionText}</span></div>; }); })()}</div></div>
       <div className="tl-row"><div className="tl-label">Audio</div>
         <div className="tl-track"><div className="clip audio" style={{ left: 0, width: "100%" }}><span className="ell">Ambient bed · {Math.round(draft.volume * 100)}%</span></div></div></div>
-      <div className="muted" style={{ marginTop: 4 }}>Total {fmt(total, fps)}. Drag a clip's right edge (or focus it and press ←/→) to trim. Voice-over tracks appear when a voice node is in the graph.</div>
+      <div className="muted" style={{ marginTop: 4 }}>Total {fmt(total, fps)}. Drag a clip's right edge (or focus it and press ←/→) to trim. Narration follows each scene's words and is re-synthesised when you edit them.</div>
     </div>
   );
 }
@@ -179,6 +179,6 @@ export function AudioProps({ a }: { a: SceneDraftApi }) {
   return (
     <label className="field"><span>Background music level: {Math.round(a.draft.volume * 100)}%</span>
       <input aria-label="Background level" data-testid="bed-volume" type="range" min={0} max={1} step={0.05} value={a.draft.volume} onChange={e => a.change(d => ({ ...d, volume: Number(e.target.value) }), "vol")} />
-      <span className="muted">The procedural ambient bed. Set to 0 for a silent video. Voice-over arrives with the local voice engines.</span></label>
+      <span className="muted">The procedural ambient bed. Set to 0 for a silent video. With a voice-over, this bed is mixed under the narration.</span></label>
   );
 }
