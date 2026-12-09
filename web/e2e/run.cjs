@@ -38,6 +38,16 @@ async function startApi() {
       assert((await page.locator(".sidebar").boundingBox()).width < 80, "collapsed state persists across reload");
       await page.getByTestId("sidebar-toggle").click(); await page.getByTestId("nav-log").click(); await page.getByTestId("diag-panel").waitFor(); await page.getByTestId("nav-log").click();
     });
+    await step("engines: status page is honest; Creator offers local AI only when the engine is ready", async () => {
+      await page.getByTestId("nav-engines").click(); await page.getByTestId("engines").waitFor(); await page.getByTestId("engine-ffmpeg").waitFor();
+      assert((await page.getByTestId("engine-ffmpeg").getAttribute("data-state")) === "ready", "ffmpeg ready");
+      for (const id of ["comfyui", "ollama", "tts"]) assert(["ready", "needs_setup", "unavailable"].includes(await page.getByTestId(`engine-${id}`).getAttribute("data-state")), id + " has a state");
+      await page.getByText("100% free and local").waitFor(); await shot("00e-engines");
+      const comfyState = await page.getByTestId("engine-comfyui").getAttribute("data-state"); await page.goto(base + "/creator");
+      const opt = page.getByLabel("Visuals").locator('option[value="comfyui"]'); await opt.waitFor({ state: "attached" });
+      await page.waitForFunction(st => document.querySelector('option[value="comfyui"]').disabled === (st !== "ready"), comfyState, { timeout: 5000 }); // follows ComfyUI state once engines load
+      assert((await page.getByLabel("Visuals").inputValue()) === "procedural", "procedural is the default");
+    });
     await step("creator: create low-res project", async () => {
       await page.goto(base + "/creator"); await page.getByLabel("Title").fill("Last Lantern");
       await page.getByLabel("Idea").fill("A fox finds a glowing lantern in a dark forest and must choose whether to keep it.");
@@ -142,8 +152,8 @@ async function startApi() {
       assert((await page.locator(".react-flow__edge").count()) === 0, "STYLE->SCRIPT refused");
       await drag("h-style_preset_1-out-style", "h-scene_timeline_1-in-style"); await page.locator(".react-flow__edge").first().waitFor();
       assert((await page.locator(".react-flow__edge").count()) === 1, "STYLE->STYLE connected");
-      await page.waitForFunction(() => /saved r\d+/.test(document.querySelector('[data-testid=save-state]').textContent), null, { timeout: 8000 });
-      let saved = (await J("GET", `/api/workflows/${wid}`)).body; assert(saved.nodes.length === 2 && saved.edges.length === 1 && saved.revision > 1, "autosaved to server: " + JSON.stringify({ n: saved.nodes.length, e: saved.edges.length, r: saved.revision }));
+      let saved = (await J("GET", `/api/workflows/${wid}`)).body; for (let i = 0; i < 80 && saved.edges.length < 1; i++) { await page.waitForTimeout(100); saved = (await J("GET", `/api/workflows/${wid}`)).body; } // poll: the label can still read "saved" before the debounce fires
+       assert(saved.nodes.length === 2 && saved.edges.length === 1 && saved.revision > 1, "autosaved to server: " + JSON.stringify({ n: saved.nodes.length, e: saved.edges.length, r: saved.revision }));
       // edit a param in the inspector
       await page.getByTestId("node-style_preset_1").click(); await page.getByLabel("styleId").fill("SF02");
       await page.waitForFunction(() => /saved r\d+/.test(document.querySelector('[data-testid=save-state]').textContent), null, { timeout: 8000 });

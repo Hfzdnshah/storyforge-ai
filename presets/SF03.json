@@ -7,6 +7,7 @@
   "caption": { "position": "bottom", "maxLines": 3, "safeMargins": { "side": 0.08, "top": 0.12, "bottom": 0.2 } },
   "motion": { "tempo": 1, "transitionFrames": 6 },
   "license": "StoryForge original, procedural; fonts: Inter (SIL OFL 1.1)",
+  "imagePrompt": "clean chalkboard explainer illustration, white chalk lines on dark green board, simple diagrams, hand-drawn",
   "description": "Dark chalkboard with hand-wobbled mint diagrams: animated draw-on paths, arrows, nodes and label callouts.",
   "recommendedUse": "Explainers, how-it-works, tech and process stories", "complexity": "medium"
 }

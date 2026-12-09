@@ -30,6 +30,9 @@ export type SceneOp =
   | { op: "delete"; id: string }
   | { op: "audio"; volume: number };
 
+export interface ProviderStatus { id: "ffmpeg" | "comfyui" | "ollama" | "tts"; name: string; role: string; state: "ready" | "needs_setup" | "unavailable"; detail: string; hint?: string; free: true; url?: string; models?: string[]; capabilities: Record<string, boolean | string> }
+export interface EngineSettings { comfy: { url: string; model: string }; ollama: { url: string; model: string } }
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: any) { super(message); }
 }
@@ -62,6 +65,8 @@ export const api = {
   nodeDetail: (runId: string, nodeId: string) => get<NodeDetail>(`/api/runs/${runId}/nodes/${nodeId}`),
   createCreator: (body: unknown) => post<{ projectId: string; workflowId: string; revision: number; heuristic: boolean; nodeCount: number }>("/api/creator/projects", body),
   editScenes: (projectId: string, expectedRevision: number, ops: SceneOp[]) => post<{ revision: number; workflow: Workflow }>(`/api/creator/projects/${projectId}/scenes`, { expectedRevision, ops }),
+  providers: () => get<{ providers: ProviderStatus[]; settings: EngineSettings }>("/api/providers"),
+  saveProviders: (b: Partial<{ comfy: Partial<EngineSettings["comfy"]>; ollama: Partial<EngineSettings["ollama"]> }>) => call<EngineSettings>("PUT", "/api/providers/settings", b),
   creator: (id: string) => get<CreatorProject>(`/api/creator/projects/${id}`),
   publishAccounts: () => get<{ provider: string; dryRun: boolean; accounts: { id: string; platform: string; username?: string; idSuffix: string; canPost: boolean }[] }>("/api/publishing/accounts"),
   publishDraft: (b: unknown) => post<{ groupId: string; destinations: any[] }>("/api/publishing/drafts", b),

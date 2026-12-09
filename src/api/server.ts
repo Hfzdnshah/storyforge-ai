@@ -1,3 +1,4 @@
+import type { CreatorOptions } from "../creator/template.js";
 import fs from "node:fs"; import path from "node:path";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
@@ -6,6 +7,7 @@ import "../nodes/index.js";
 import { RunStore, listNodes } from "../runtime/index.js";
 import { loadStyles } from "../renderer/styles.js";
 import { run as runCmd } from "../renderer/ffmpeg.js";
+import { loadSettings, saveSettings, Settings } from "../providers/settings.js"; import { providerStatuses } from "../providers/status.js"; import { generateScript, OllamaError } from "../providers/ollama.js";
 import { StudioService } from "./service.js";
 import { RunQueue } from "./queue.js";
 import { PublishingService, PublishingStore, ZernioProvider, registerPublishingRoutes } from "../publishing/index.js";
@@ -25,7 +27,7 @@ const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 export async function createServer(o: ServerOptions): Promise<StudioServer> {
   const dataRoot = path.resolve(o.dataRoot); const store = new RunStore(dataRoot); const service = new StudioService(store, dataRoot);
   const recovered = service.recover().interruptedRuns;
-  const queue = new RunQueue(service, o.projectRoot ?? process.cwd(), o.policy);
+  const queue = new RunQueue(service, o.projectRoot ?? process.cwd(), o.policy, () => ({ comfyBaseUrl: loadSettings(dataRoot).comfy.url }));
   const app = Fastify({ logger: o.logger ?? false, bodyLimit: 8 * 1024 * 1024 });
 
   // local-only guard: reject foreign Host (DNS rebinding) and foreign Origin on any request
@@ -128,10 +130,20 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
   };
   app.get("/api/assets/:sha/content", assetHandler);
 
+  // ---- engines (all local and free; no secrets are stored or returned) ----
+  app.get("/api/providers", async () => ({ providers: await providerStatuses(loadSettings(dataRoot)), settings: loadSettings(dataRoot) }));
+  app.put("/api/providers/settings", async (req) => { const cur = loadSettings(dataRoot); const b: any = req.body ?? {}; const next = parse(Settings, { comfy: { ...cur.comfy, ...(b.comfy ?? {}) }, ollama: { ...cur.ollama, ...(b.ollama ?? {}) } }); return saveSettings(dataRoot, next); });
+
   // ---- creator ----
   const CreatorOpts = z.object({ finalScale: z.number().min(0.25).max(1).optional(), previewScale: z.number().min(0.25).max(1).optional(), openingSeconds: z.number().min(2).max(15).optional() }).strict();
   app.post("/api/creator/projects", async (req, reply) => {
-    const body: any = req.body ?? {}; const brief = body.brief ?? body; const opts = body.options ? parse(CreatorOpts, body.options) : {};
+    const body: any = req.body ?? {}; let brief = body.brief ?? body; const opts: CreatorOptions = body.options ? parse(CreatorOpts, body.options) : {};
+    if (body.scriptEngine === "ollama" && !brief.script) { // local AI script; explicit failure, never a silent fallback to the offline draft
+      const st = loadSettings(dataRoot); const model = String(body.ollamaModel || st.ollama.model || "");
+      try { const script = await generateScript({ url: st.ollama.url, model, title: String(brief.title ?? ""), idea: String(brief.idea ?? ""), language: brief.language === "ms" ? "ms" : "en", durationSeconds: Number(brief.durationSeconds) });
+        brief = { ...brief, script }; opts.scriptSource = `ollama:${model}`; }
+      catch (e) { if (e instanceof OllamaError) throw new ApiError(e.code === "NO_MODEL" ? 422 : 502, "SCRIPT_ENGINE_FAILED", e.message, { engine: "ollama", reason: e.code }); throw e; }
+    }
     const { projectId, workflowId, revision, heuristic, workflow } = service.createCreatorProject(brief, opts);
     return reply.status(201).send({ projectId, workflowId, revision, heuristic, nodeCount: workflow.nodes.length, openInStudio: `/studio/${workflowId}` });
   });

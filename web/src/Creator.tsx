@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ApiError, api, errMsg, type AssetRef, type CreatorProject, type NodeDetail, type NodeRunView, type StyleInfo, type WorkflowSummary } from "./api";
+import { ApiError, api, errMsg, type ProviderStatus, type AssetRef, type CreatorProject, type NodeDetail, type NodeRunView, type StyleInfo, type WorkflowSummary } from "./api";
 import { AssetView, Badge } from "./shared";
 import type { Nav } from "./App";
 import { Splitter, usePanelSize } from "./Panels";
@@ -20,13 +20,16 @@ const short = (h?: string) => (h ? h.slice(0, 12) : "");
 export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
   const [styles, setStyles] = useState<StyleInfo[]>([]);
   const [projects, setProjects] = useState<WorkflowSummary[]>([]);
-  const [form, setForm] = useState({ title: "", idea: "", language: "en", durationSeconds: 15, styleId: "SF01", draft: false });
+  const [form, setForm] = useState({ title: "", idea: "", language: "en", durationSeconds: 15, styleId: "SF01", draft: false, scriptEngine: "offline", visuals: "procedural", model: "", character: "" });
+  const [engines, setEngines] = useState<ProviderStatus[]>([]);
   const [creating, setCreating] = useState(false);
   const { fail } = useNotify();
   const [leftW, setLeftW] = usePanelSize("creator.left", 320, 240, 480);
   const [rightW, setRightW] = usePanelSize("creator.right", 320, 240, 520);
 
   useEffect(() => { api.styles().then(s => { setStyles(s); if (s.length) setForm(f => (s.some(x => x.id === f.styleId) ? f : { ...f, styleId: s[0].id })); }).catch(e => fail(e, "styles")); }, [fail]);
+  useEffect(() => { api.providers().then(r => { setEngines(r.providers); setForm(f => ({ ...f, model: f.model || r.settings.comfy.model || r.providers.find(p => p.id === "comfyui")?.models?.[0] || "" })); }).catch(() => {}); }, []);
+  const comfy = engines.find(p => p.id === "comfyui"), ollama = engines.find(p => p.id === "ollama");
   const refreshProjects = useCallback(() => api.workflows().then(w => setProjects(w.filter(x => x.creatorProjectId))).catch(() => {}), []);
   useEffect(() => { refreshProjects(); }, [refreshProjects, projectId]);
 
@@ -34,11 +37,12 @@ export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
     setCreating(true);
     try {
       const options = form.draft ? { finalScale: 0.25, previewScale: 0.25, openingSeconds: 2 } : undefined;
-      const r = await api.createCreator({ brief: { title: form.title, idea: form.idea, language: form.language, durationSeconds: form.durationSeconds, styleId: form.styleId }, ...(options ? { options } : {}) });
+      const ai = form.visuals === "comfyui";
+      const r = await api.createCreator({ brief: { title: form.title, idea: form.idea, language: form.language, durationSeconds: form.durationSeconds, styleId: form.styleId, ...(ai ? { visuals: { engine: "comfyui", model: form.model, ...(form.character.trim() ? { characterPrompt: form.character.trim() } : {}) } } : {}) }, ...(form.scriptEngine === "ollama" ? { scriptEngine: "ollama" } : {}), ...(options ? { options } : {}) });
       nav("creator", r.projectId);
     } catch (e) { fail(e, "create-project"); } finally { setCreating(false); }
   };
-  const valid = form.title.trim().length > 0 && form.idea.trim().length > 0;
+  const valid = form.title.trim().length > 0 && form.idea.trim().length > 0 && (form.visuals !== "comfyui" || !!form.model);
 
   return (
     <div className="creator" style={{ "--l": `${leftW}px`, "--r": projectId ? `${rightW}px` : "0px" } as React.CSSProperties}>
@@ -52,6 +56,12 @@ export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
         </div>
         <label className="field"><span>Style</span><select aria-label="Style" value={form.styleId} onChange={e => setForm({ ...form, styleId: e.target.value })}>{styles.map(s => <option key={s.id} value={s.id}>{s.id} · {s.name}</option>)}</select></label>
         {styles.find(s => s.id === form.styleId)?.description && <div className="muted" style={{ marginBottom: 10 }}>{styles.find(s => s.id === form.styleId)!.description}</div>}
+        <label className="field"><span>Script</span><select aria-label="Script engine" value={form.scriptEngine} onChange={e => setForm({ ...form, scriptEngine: e.target.value })}><option value="offline">Offline draft (instant)</option><option value="ollama" disabled={ollama?.state !== "ready"}>Local AI with Ollama (free){ollama?.state !== "ready" ? ": not ready" : ""}</option></select></label>
+        <label className="field"><span>Visuals</span><select aria-label="Visuals" value={form.visuals} onChange={e => setForm({ ...form, visuals: e.target.value })}><option value="procedural">Built-in look (fast, any computer)</option><option value="comfyui" disabled={comfy?.state !== "ready"}>AI images with ComfyUI (free, needs GPU){comfy?.state !== "ready" ? ": not ready" : ""}</option></select></label>
+        {form.visuals === "comfyui" && <>
+          <label className="field"><span>Image model</span><select aria-label="Image model" value={form.model} onChange={e => setForm({ ...form, model: e.target.value })}>{(comfy?.models ?? []).map(m => <option key={m} value={m}>{m}</option>)}</select></label>
+          <label className="field"><span>Main character (kept in every scene)</span><input aria-label="Main character" placeholder="e.g. a small red fox with a green scarf" maxLength={600} value={form.character} onChange={e => setForm({ ...form, character: e.target.value })} /></label></>}
+        {(ollama?.state !== "ready" || comfy?.state !== "ready") && engines.length > 0 && <div className="muted" style={{ marginBottom: 8 }}>Local AI options are off until the engine runs. <a href="/engines" onClick={e => { e.preventDefault(); nav("engines"); }}>Open Engines</a></div>}
         <label className="row" style={{ marginBottom: 12 }}><input type="checkbox" style={{ width: "auto" }} aria-label="Draft quality" checked={form.draft} onChange={e => setForm({ ...form, draft: e.target.checked })} /> Draft quality (25% resolution, 2 s opening; quick check, not for publishing)</label>
         <button className="primary" disabled={!valid || creating} onClick={create} data-testid="create-project">{creating ? "Creating..." : "Create project"}</button>
         <div className="muted" style={{ marginTop: 8 }}>Script is a clearly labelled offline draft built from your idea; edit or replace it in Node Studio.</div>
