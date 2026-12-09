@@ -15,7 +15,7 @@ const short = (h?: string) => (h ? h.slice(0, 12) : "");
 export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
   const [styles, setStyles] = useState<StyleInfo[]>([]);
   const [projects, setProjects] = useState<WorkflowSummary[]>([]);
-  const [form, setForm] = useState({ title: "", idea: "", language: "en", durationSeconds: 15, styleId: "SF01", draft: false });
+  const [form, setForm] = useState({ title: "", idea: "", language: "en", durationSeconds: 15, styleId: "SF01", draft: false, gen: false });
   const [creating, setCreating] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -27,7 +27,7 @@ export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
     setCreating(true); setErr(null);
     try {
       const options = form.draft ? { finalScale: 0.25, previewScale: 0.25, openingSeconds: 2 } : undefined;
-      const r = await api.createCreator({ brief: { title: form.title, idea: form.idea, language: form.language, durationSeconds: form.durationSeconds, styleId: form.styleId }, ...(options ? { options } : {}) });
+      const r = await api.createCreator({ ...(form.gen ? { generateScript: true } : {}), brief: { title: form.title, idea: form.idea, language: form.language, durationSeconds: form.durationSeconds, styleId: form.styleId }, ...(options ? { options } : {}) });
       nav("creator", r.projectId);
     } catch (e) { setErr(errMsg(e)); } finally { setCreating(false); }
   };
@@ -45,6 +45,7 @@ export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
         </div>
         <label className="field"><span>Style</span><select aria-label="Style" value={form.styleId} onChange={e => setForm({ ...form, styleId: e.target.value })}>{styles.map(s => <option key={s.id} value={s.id}>{s.id} · {s.name}</option>)}</select></label>
         {styles.find(s => s.id === form.styleId)?.description && <div className="muted" style={{ marginBottom: 10 }}>{styles.find(s => s.id === form.styleId)!.description}</div>}
+        <label className="row" style={{ marginBottom: 12 }}><input type="checkbox" style={{ width: "auto" }} aria-label="Write script with Claude" checked={form.gen} onChange={e => setForm({ ...form, gen: e.target.checked })} /> Write the script with Claude (paid API call; needs ANTHROPIC_API_KEY and STORYFORGE_LLM_LIVE=1 on the server)</label>
         <label className="row" style={{ marginBottom: 12 }}><input type="checkbox" style={{ width: "auto" }} aria-label="Draft quality" checked={form.draft} onChange={e => setForm({ ...form, draft: e.target.checked })} /> Draft quality (25% resolution, 2 s opening; quick check, not for publishing)</label>
         <button className="primary" disabled={!valid || creating} onClick={create} data-testid="create-project">{creating ? "Creating..." : "Create project"}</button>
         <div className="muted" style={{ marginTop: 8 }}>Script is a clearly labelled offline draft built from your idea; edit or replace it in Node Studio.</div>

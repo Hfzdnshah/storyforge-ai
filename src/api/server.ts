@@ -10,6 +10,8 @@ import { StudioService } from "./service.js";
 import { RunQueue } from "./queue.js";
 import { PublishingService, PublishingStore, ZernioProvider, registerPublishingRoutes } from "../publishing/index.js";
 import type { PublishingProvider } from "../publishing/provider.js";
+import { CreatorBrief } from "../creator/template.js";
+import { generateScript, llmStatus } from "../creator/scriptgen.js";
 import { ApiError, conflict, invalid, notFound } from "./errors.js";
 
 export interface ServerOptions { dataRoot: string; projectRoot?: string; webDist?: string; logger?: boolean; /** publishing: dry-run unless STORYFORGE_PUBLISH_LIVE=1 (and then still needs owner consent). Tests inject a mock provider. */ publishing?: { provider?: PublishingProvider; service?: PublishingService }; policy?: { requireApprovals: boolean; requiredGates: number; requiredGatesExport: number } }
@@ -129,10 +131,14 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
   // ---- creator ----
   const CreatorOpts = z.object({ finalScale: z.number().min(0.25).max(1).optional(), previewScale: z.number().min(0.25).max(1).optional(), openingSeconds: z.number().min(2).max(15).optional() }).strict();
   app.post("/api/creator/projects", async (req, reply) => {
-    const body: any = req.body ?? {}; const brief = body.brief ?? body; const opts = body.options ? parse(CreatorOpts, body.options) : {};
+    const body: any = req.body ?? {}; const brief = { ...(body.brief ?? body) }; const opts = body.options ? parse(CreatorOpts, body.options) : {};
+    if (body.generateScript === true && !brief.script) { // paid LLM call; gated by env (ANTHROPIC_API_KEY + STORYFORGE_LLM_LIVE=1)
+      const b = parse(CreatorBrief.omit({ script: true }), brief); brief.script = await generateScript(b);
+    }
     const { projectId, workflowId, revision, heuristic, workflow } = service.createCreatorProject(brief, opts);
     return reply.status(201).send({ projectId, workflowId, revision, heuristic, nodeCount: workflow.nodes.length, openInStudio: `/studio/${workflowId}` });
   });
+  app.get("/api/creator/script/status", async () => llmStatus());
   app.get("/api/creator/projects/:id", async (req) => service.getCreatorProject((req.params as any).id));
   app.patch("/api/creator/projects/:id", async (req) => { const b: any = req.body ?? {}; return service.updateCreatorProject((req.params as any).id, b.brief, parse(z.number().int().min(1), b.expectedRevision)); });
 
