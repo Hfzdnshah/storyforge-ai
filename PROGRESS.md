@@ -22,8 +22,14 @@ Environment actually used: Linux cloud container (4 vCPU, 15 GB RAM, Node 22.23,
 - **M5 publishing** (`src/publishing`): provider interface, Zernio HTTP adapter, mock provider, consent/idempotency/dedupe/reconcile, calendar, metadata, 9 nodes, routes, CLI (dry-run default; live writes need `STORYFORGE_PUBLISH_LIVE=1` + `--live` + consent). 61 mock tests. **No post/upload/cancel ever made on any platform.** Read-only account listing showed TikTok connected, no Instagram/YouTube connected.
 - Orchestrator fixes: EPIPE crash on mid-render cancel; `stable()` now ignores undefined keys (double-approval bug).
 
+### Session 2 (verified by orchestrator re-run: tsc clean; `npx vitest run` 172 passed / 4 skipped; M1 render re-run: h264 1080x1920 900 frames, AAC, 30.000 s, 0 decode errors)
+- **Web UI** (`web/`, Vite+React+@xyflow/react, MIT): Node Studio + Creator Mode. `npm --prefix web install`, `npm run web:build`, `npm run e2e` -> 11 steps pass (chromium only, ~13 s): 4 approval gates, stale-hash 409, Range 206, dry-run publish, cache hits on rerun, type-checked connect, autosave, undo/redo. NOT verified: `web:dev` vite proxy, other browsers, node collapse/groups/annotations/library UI (not built).
+- **API/CLI wiring**: publishing routes served (dry-run unless `STORYFORGE_PUBLISH_LIVE=1`); doctor uses `comfyDoctorDetail` and reports TTS status; `primeComfyFingerprint` before comfy runs (non-fatal if unreachable); `doctor --data X` arg bug fixed; API `webDist` now `web/dist`. Mock-only.
+- **Voice**: `voice.import|tts_local|align_captions|mix` + espeak-ng/piper adapters (doctor: not-installed here; tests use a fake engine). Captions with voice are labelled `measured-*` but spread by word count over the speech window, not per-word aligned. No fixture/template uses voice yet.
+- **Docs/scripts**: README.md and `scripts/windows/*.ps1` written; PowerShell scripts NEVER parsed or run (no pwsh here).
+
 ## Remaining work
-1. Visual Node Studio + Creator Mode web UI (React Flow) + Playwright E2E. 2. Wire `registerPublishingRoutes` into the API; CLI doctor -> `comfyDoctorDetail`; call `primeComfyFingerprint` before runs. 3. Voice: imported-audio node and local TTS adapter (none installed here); real caption alignment. 4. Run live ComfyUI + Zernio read-only checks on the owner machine. 5. Windows PowerShell setup scripts + README.
+1. Run live ComfyUI + Zernio read-only checks on the owner machine (`scripts/windows/live-checks.ps1`, unverified). 2. Real TTS engine install + per-word caption alignment; add voice to a fixture and Creator template. 3. Full-size renders of SF02-04 and a full-scale Creator run; mid-render cancel E2E. 4. UI gaps: node collapse/groups/annotations/library, `web:dev`, run-to-selection with unrelated invalid nodes. 5. Parse/run PowerShell scripts on Windows.
 
 ## Known issues / honest limits
 - Audio is a procedural ambient bed only. **No voice yet** (no TTS in this environment; M3 adapter pending). Captions are timed by word-count estimate, labelled `estimated-from-word-count` in manifest.

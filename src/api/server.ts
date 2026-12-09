@@ -8,10 +8,12 @@ import { loadStyles } from "../renderer/styles.js";
 import { run as runCmd } from "../renderer/ffmpeg.js";
 import { StudioService } from "./service.js";
 import { RunQueue } from "./queue.js";
+import { PublishingService, PublishingStore, ZernioProvider, registerPublishingRoutes } from "../publishing/index.js";
+import type { PublishingProvider } from "../publishing/provider.js";
 import { ApiError, conflict, invalid, notFound } from "./errors.js";
 
-export interface ServerOptions { dataRoot: string; projectRoot?: string; webDist?: string; logger?: boolean; policy?: { requireApprovals: boolean; requiredGates: number; requiredGatesExport: number } }
-export interface StudioServer { app: FastifyInstance; store: RunStore; service: StudioService; queue: RunQueue; recovered: string[]; close(): Promise<void> }
+export interface ServerOptions { dataRoot: string; projectRoot?: string; webDist?: string; logger?: boolean; /** publishing: dry-run unless STORYFORGE_PUBLISH_LIVE=1 (and then still needs owner consent). Tests inject a mock provider. */ publishing?: { provider?: PublishingProvider; service?: PublishingService }; policy?: { requireApprovals: boolean; requiredGates: number; requiredGatesExport: number } }
+export interface StudioServer { publishing: PublishingService; app: FastifyInstance; store: RunStore; service: StudioService; queue: RunQueue; recovered: string[]; close(): Promise<void> }
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 const hostOf = (h?: string) => (h ?? "").replace(/:\d+$/, "").toLowerCase();
@@ -134,8 +136,13 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
   app.get("/api/creator/projects/:id", async (req) => service.getCreatorProject((req.params as any).id));
   app.patch("/api/creator/projects/:id", async (req) => { const b: any = req.body ?? {}; return service.updateCreatorProject((req.params as any).id, b.brief, parse(z.number().int().min(1), b.expectedRevision)); });
 
+  // ---- publishing (dry-run by default; see docs/spec/PUBLISHING.md) ----
+  const live = process.env.STORYFORGE_PUBLISH_LIVE === "1";
+  const publishing = o.publishing?.service ?? new PublishingService(o.publishing?.provider ?? new ZernioProvider({ liveWrites: live }), { dataRoot, liveWrites: live });
+  registerPublishingRoutes(app, { service: publishing });
+
   // ---- static web UI (if built) ----
   if (o.webDist && fs.existsSync(path.join(o.webDist, "index.html"))) await app.register(fastifyStatic, { root: path.resolve(o.webDist), wildcard: false, index: ["index.html"] });
   await app.ready();
-  return { app, store, service, queue, recovered, close: async () => { await queue.close(); await app.close(); } };
+  return { publishing, app, store, service, queue, recovered, close: async () => { await queue.close(); await app.close(); try { publishing.store.close(); } catch { /* already closed */ } } };
 }

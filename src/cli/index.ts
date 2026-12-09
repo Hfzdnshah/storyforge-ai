@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import fs from "node:fs"; import path from "node:path"; import "../nodes/index.js";
-import { StudioService } from "../api/service.js"; import { listNodes, validateWorkflow, runWorkflow, RunStore } from "../runtime/index.js"; import { loadStyles } from "../renderer/styles.js"; import { run } from "../renderer/ffmpeg.js";
-const argv = process.argv.slice(2); const cmd = argv.slice(0, 2).join(" ");
+import fs from "node:fs"; import path from "node:path"; import "../nodes/index.js"; import { ttsDoctor } from "../nodes/tts.js";
+import { StudioService } from "../api/service.js"; import { listNodes, validateWorkflow, runWorkflow, RunStore } from "../runtime/index.js"; import { loadStyles } from "../renderer/styles.js"; import { run } from "../renderer/ffmpeg.js"; import { comfyDoctorDetail } from "../comfy/index.js"; import { primeComfyForWorkflow } from "../api/comfyPrime.js";
+const argv = process.argv.slice(2); const cmd = argv.slice(0, argv[1] && !argv[1].startsWith("--") ? 2 : 1).join(" ");
 const flag = (n: string) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
 const dataRoot = path.resolve(flag("data") ?? process.env.STORYFORGE_DATA ?? "data");
 const out = (o: unknown, code = 0) => { console.log(JSON.stringify(o, null, 2)); process.exit(code); };
@@ -15,14 +15,15 @@ async function main() {
     case "doctor": { const v = async (b: string, a: string[]) => { try { const r = await run(b, a); return r.stdout.split("\n")[0] || r.stderr.split("\n")[0]; } catch { return null; } };
       const fsr = fs.statfsSync(dataRoot.startsWith("/") && fs.existsSync(dataRoot) ? dataRoot : "."); const ff = await v("ffmpeg", ["-version"]);
       const enc = (await run("ffmpeg", ["-hide_banner", "-encoders"]).catch(() => ({ stdout: "" }))).stdout;
-      let comfy: any = { reachable: false }; try { const r = await fetch((process.env.COMFY_URL ?? "http://127.0.0.1:8188") + "/system_stats", { signal: AbortSignal.timeout(1500) }); comfy = { reachable: r.ok, url: process.env.COMFY_URL ?? "http://127.0.0.1:8188" }; } catch (e: any) { comfy.error = String(e.cause?.code ?? e.message); }
-      out({ node: process.version, ffmpeg: ff, h264: /libx264/.test(enc), aac: /\saac\s/.test(enc), ffprobe: await v("ffprobe", ["-version"]), freeGB: Math.round(fsr.bavail * fsr.bsize / 1e9), styles: loadStyles().map(s => s.id), nodeTypes: listNodes().length, comfyui: comfy, zernioTokenConfigured: Boolean(process.env.ZERNIO_API_KEY) }); }
+      const comfy = await comfyDoctorDetail({ timeoutMs: 1500 });
+      out({ node: process.version, ffmpeg: ff, h264: /libx264/.test(enc), aac: /\saac\s/.test(enc), ffprobe: await v("ffprobe", ["-version"]), freeGB: Math.round(fsr.bavail * fsr.bsize / 1e9), styles: loadStyles().map(s => s.id), nodeTypes: listNodes().length, comfyui: comfy, tts: await ttsDoctor(), zernioTokenConfigured: Boolean(process.env.ZERNIO_API_KEY) }); }
     case "styles list": out(loadStyles().map(s => ({ id: s.id, name: s.name, category: s.category, version: s.version, complexity: s.complexity })));
     case "nodes list": out(listNodes().map(n => ({ type: n.type, label: n.label, category: n.category, inputs: n.inputs, outputs: n.outputs, available: !n.unavailable, unavailable: n.unavailable })));
     case "workflow validate": { const r = validateWorkflow(JSON.parse(fs.readFileSync(flag("file")!, "utf8"))); out({ ok: r.ok, issues: r.issues, order: r.order }, r.ok ? 0 : 1); }
     case "workflow run": {
       const wf = JSON.parse(fs.readFileSync(flag("file")!, "utf8")); const store = new RunStore(dataRoot); store.recoverInterrupted();
       const approvals: any = flag("approvals") ? JSON.parse(fs.readFileSync(flag("approvals")!, "utf8")) : {};
+      await primeComfyForWorkflow(wf, m => process.stderr.write(m + "\n")); // non-fatal
       const t0 = Date.now(); const res = await runWorkflow(wf, { dataRoot, store, targets: flag("target") ? [flag("target")!] : undefined, approvals, noCache: argv.includes("--no-cache"), services: { projectRoot: process.cwd(), policy: { requireApprovals: argv.includes("--require-approvals"), requiredGates: 3 } }, log: m => process.stderr.write(m + "\n") });
       out({ runId: res.runId, status: res.status, seconds: (Date.now() - t0) / 1000, nodes: Object.fromEntries(Object.entries(res.nodes).map(([k, v]) => [k, { status: v.status, cacheHit: v.cacheHit, ms: v.ms, error: v.error }])), outputs: res.outputs }, res.status === "succeeded" ? 0 : 1); }
     case "workflow status": { const s = new RunStore(dataRoot); out({ run: s.getRun(flag("run")!), nodes: s.nodeRuns(flag("run")!).map(n => ({ node: n.node_id, status: n.status, error: n.error })) }); }

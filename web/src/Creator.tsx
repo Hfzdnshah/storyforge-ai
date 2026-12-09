@@ -1,0 +1,216 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ApiError, api, errMsg, type AssetRef, type CreatorProject, type NodeDetail, type NodeRunView, type StyleInfo, type WorkflowSummary } from "./api";
+import { AssetView, Badge } from "./shared";
+import type { Nav } from "./App";
+
+const GATES = [
+  { node: "approve_script", title: "1. Script", blurb: "Narration and scene beats" },
+  { node: "approve_look", title: "2. Look", blurb: "Storyboard frames in the chosen style" },
+  { node: "approve_preview", title: "3. Preview", blurb: "Opening cut with sound bed" },
+  { node: "approve_export", title: "4. Export", blurb: "Final render and QA report" },
+] as const;
+const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
+const short = (h?: string) => (h ? h.slice(0, 12) : "");
+
+export function Creator({ projectId, nav }: { projectId?: string; nav: Nav }) {
+  const [styles, setStyles] = useState<StyleInfo[]>([]);
+  const [projects, setProjects] = useState<WorkflowSummary[]>([]);
+  const [form, setForm] = useState({ title: "", idea: "", language: "en", durationSeconds: 15, styleId: "SF01", draft: false });
+  const [creating, setCreating] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => { api.styles().then(s => { setStyles(s); if (s.length) setForm(f => (s.some(x => x.id === f.styleId) ? f : { ...f, styleId: s[0].id })); }).catch(e => setErr(errMsg(e))); }, []);
+  const refreshProjects = useCallback(() => api.workflows().then(w => setProjects(w.filter(x => x.creatorProjectId))).catch(() => {}), []);
+  useEffect(() => { refreshProjects(); }, [refreshProjects, projectId]);
+
+  const create = async () => {
+    setCreating(true); setErr(null);
+    try {
+      const options = form.draft ? { finalScale: 0.25, previewScale: 0.25, openingSeconds: 2 } : undefined;
+      const r = await api.createCreator({ brief: { title: form.title, idea: form.idea, language: form.language, durationSeconds: form.durationSeconds, styleId: form.styleId }, ...(options ? { options } : {}) });
+      nav("creator", r.projectId);
+    } catch (e) { setErr(errMsg(e)); } finally { setCreating(false); }
+  };
+  const valid = form.title.trim().length > 0 && form.idea.trim().length > 0;
+
+  return (
+    <div className="creator">
+      <aside className="side" aria-label="New project">
+        <h3 style={{ marginTop: 0 }}>New video</h3>
+        <label className="field"><span>Title</span><input aria-label="Title" value={form.title} maxLength={120} onChange={e => setForm({ ...form, title: e.target.value })} /></label>
+        <label className="field"><span>Idea</span><textarea aria-label="Idea" rows={5} maxLength={2000} value={form.idea} onChange={e => setForm({ ...form, idea: e.target.value })} /></label>
+        <div className="row">
+          <label className="field grow"><span>Language</span><select aria-label="Language" value={form.language} onChange={e => setForm({ ...form, language: e.target.value })}><option value="en">English</option><option value="ms">Bahasa Melayu</option></select></label>
+          <label className="field grow"><span>Length</span><select aria-label="Length" value={form.durationSeconds} onChange={e => setForm({ ...form, durationSeconds: Number(e.target.value) })}>{[15, 30, 60].map(d => <option key={d} value={d}>{d} s</option>)}</select></label>
+        </div>
+        <label className="field"><span>Style</span><select aria-label="Style" value={form.styleId} onChange={e => setForm({ ...form, styleId: e.target.value })}>{styles.map(s => <option key={s.id} value={s.id}>{s.id} · {s.name}</option>)}</select></label>
+        {styles.find(s => s.id === form.styleId)?.description && <div className="muted" style={{ marginBottom: 10 }}>{styles.find(s => s.id === form.styleId)!.description}</div>}
+        <label className="row" style={{ marginBottom: 12 }}><input type="checkbox" style={{ width: "auto" }} aria-label="Draft quality" checked={form.draft} onChange={e => setForm({ ...form, draft: e.target.checked })} /> Draft quality (25% resolution, 2 s opening; quick check, not for publishing)</label>
+        <button className="primary" disabled={!valid || creating} onClick={create} data-testid="create-project">{creating ? "Creating..." : "Create project"}</button>
+        <div className="muted" style={{ marginTop: 8 }}>Script is a clearly labelled offline draft built from your idea; edit or replace it in Node Studio.</div>
+        {err && <div className="banner err" role="alert" style={{ marginTop: 10, borderRadius: 6 }}>{err}</div>}
+        {projects.length > 0 && <><h3>Projects</h3>{projects.map(p => <button key={p.id} className="ghost" style={{ display: "block", width: "100%", textAlign: "left", marginBottom: 3, borderColor: p.creatorProjectId === projectId ? "var(--amber)" : undefined }} onClick={() => nav("creator", p.creatorProjectId)}>{p.name}{p.customized ? " (customized)" : ""}</button>)}</>}
+      </aside>
+      <div className="content">{projectId ? <Project key={projectId} id={projectId} nav={nav} /> : <div className="muted" style={{ maxWidth: 560 }}><h2 style={{ color: "var(--text)" }}>Creator Mode</h2>Describe an idea. StoryForge builds an editable graph with four approval gates (script, look, preview, export) and renders on this machine with no GPU. Each approval is bound to the exact artifact and graph revision you reviewed.</div>}</div>
+    </div>
+  );
+}
+
+function Project({ id, nav }: { id: string; nav: Nav }) {
+  const [p, setP] = useState<CreatorProject | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [bound, setBound] = useState<Record<string, string>>({});
+  const refresh = useCallback(async () => { try { setP(await api.creator(id)); } catch (e) { setErr(errMsg(e)); } }, [id]);
+  useEffect(() => { refresh(); const t = setInterval(refresh, 900); return () => clearInterval(t); }, [refresh]);
+
+  const wf = p?.workflow; const run = p?.latestRun ?? null;
+  const nodeRuns = useMemo(() => new Map((run?.nodes ?? []).map(n => [n.nodeId, n])), [run]);
+  const pending = useMemo(() => new Map((p?.pendingApprovals ?? []).map(a => [a.nodeId, a])), [p]);
+  const stale = !!(run && wf && run.revision !== wf.revision);
+  const active = !!run && !TERMINAL.has(run.status) && run.status !== "waiting_approval";
+  useEffect(() => {
+    if (!run) return;
+    for (const g of GATES) if (nodeRuns.get(g.node)?.status === "succeeded" && !bound[`${run.id}:${g.node}`])
+      api.nodeDetail(run.id, g.node).then(d => { const h = (d.outputs as any)?.approval?.artifactHash; if (h) setBound(b => ({ ...b, [`${run.id}:${g.node}`]: h })); }).catch(() => {});
+  }, [run?.id, nodeRuns, bound]); // eslint-disable-line react-hooks/exhaustive-deps
+  const upstreamOf = (gate: string) => wf?.edges.find(e => e.to.nodeId === gate && e.to.port === "in")?.from.nodeId;
+
+  const start = async () => {
+    if (!wf) return; setBusy(true); setErr(null);
+    try { await api.run(wf.id, wf.revision, []); await refresh(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+  const decide = async (gate: string, decision: "approve" | "reject") => {
+    const pa = pending.get(gate); if (!run || !pa) return; setBusy(true); setErr(null);
+    try { await api.approve(run.id, { nodeId: gate, artifactHash: pa.artifactHash, decision, actor: "owner" }); await refresh(); }
+    catch (e) { setErr(e instanceof ApiError && e.code === "STALE_APPROVAL" ? `Stale approval rejected: the artifact changed since you opened it. Review the current artifact and approve again.` : errMsg(e)); await refresh(); }
+    finally { setBusy(false); }
+  };
+
+  if (!p || !wf) return <div className="muted">{err ?? "Loading project..."}</div>;
+  const meta: any = wf.meta ?? {};
+  const final = [...p.artifacts].reverse().find(a => a.asset.mime === "video/mp4" && (a.nodeId === "approve_export" || a.nodeId === "export"));
+  const waitingGate = GATES.find(g => pending.has(g.node));
+
+  return (
+    <div data-testid="project">
+      <div className="row" style={{ marginBottom: 6 }}>
+        <h2 style={{ margin: 0 }}>{meta.title ?? wf.name}</h2>
+        {run && <span data-testid="project-run-status" data-status={run.status}><Badge status={run.status} /></span>}
+        <span className="grow" />
+        <button onClick={() => nav("studio", wf.id)} data-testid="open-in-studio">Open in Node Studio</button>
+      </div>
+      <div className="muted" style={{ marginBottom: 12 }}>
+        {meta.styleId} · {meta.durationSeconds}s · {meta.language} · graph revision {wf.revision}{run ? ` · run ${run.id} on revision ${run.revision}` : ""}
+        {meta.finalScale && meta.finalScale < 1 ? <> · <span className="badge warn" title="Final render below 1080x1920">DRAFT {Math.round(meta.finalScale * 100)}% resolution</span></> : null}
+        {meta.heuristic ? <> · <span className="badge" title="Script built offline from your idea, not authored by an LLM">offline draft script</span></> : null}
+      </div>
+      {p.customized && <div className="banner warn" style={{ borderRadius: 6, marginBottom: 10 }}>This graph was customized in Node Studio. Creator Mode shows it as-is and will never overwrite it.</div>}
+      {stale && <div className="banner warn" role="status" data-testid="stale-banner" style={{ borderRadius: 6, marginBottom: 10 }}>The graph changed since this run (run on revision {run!.revision}, graph now {wf.revision}). Approvals below belong to the old revision and are disabled; start a new run.</div>}
+      {err && <div className="banner err" role="alert" data-testid="creator-error" style={{ borderRadius: 6, marginBottom: 10 }}>{err}</div>}
+      {run?.status === "failed" && <div className="banner err" style={{ borderRadius: 6, marginBottom: 10 }}>Run failed: {run.nodes?.filter(n => n.status === "failed").map(n => `${n.nodeId}: ${n.error}`).join("; ") || run.error}</div>}
+
+      <div className="row" style={{ marginBottom: 14 }}>
+        <button className="primary" onClick={start} disabled={busy || active || (run?.status === "waiting_approval" && !stale)} data-testid="start-run">{!run ? "Start" : run.status === "succeeded" ? "Run again" : run.status === "waiting_approval" ? (stale ? "Start new run" : "Waiting for your approval") : active ? "Running..." : "Restart"}</button>
+        {active && <span className="muted">Rendering on CPU. Opening and full renders take the longest.</span>}
+      </div>
+
+      <div className="gates" role="list" aria-label="Approval gates">
+        {GATES.map(g => {
+          const nr: NodeRunView | undefined = nodeRuns.get(g.node); const pa = pending.get(g.node);
+          const state = pa ? "waiting" : nr?.status === "succeeded" ? "done" : nr?.status === "failed" ? "stale" : "";
+          return (
+            <div key={g.node} role="listitem" className={`gate ${state}`} data-testid={`gate-${g.node}`} data-state={pa ? "waiting_approval" : nr?.status ?? "pending"}>
+              <h4>{g.title}</h4>
+              <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>{g.blurb}</div>
+              {pa ? <Badge status="waiting_approval">needs your review</Badge> : nr?.status === "succeeded" ? <Badge status="succeeded">approved</Badge> : nr?.status === "failed" ? <Badge status="failed">rejected</Badge> : <Badge status={nr?.status === "blocked" || !nr ? "queued" : nr.status}>{nr?.status === "blocked" || !nr ? "not reached" : undefined}</Badge>}
+              {nr?.status === "succeeded" && run && bound[`${run.id}:${g.node}`] && <div className="muted mono" style={{ marginTop: 4 }} title={bound[`${run.id}:${g.node}`]}>bound to {short(bound[`${run.id}:${g.node}`])}</div>}
+            </div>
+          );
+        })}
+      </div>
+
+      {waitingGate && run && <ReviewCard key={`${run.id}:${waitingGate.node}:${pending.get(waitingGate.node)!.artifactHash}`} gate={waitingGate.node} title={waitingGate.title} runId={run.id} revision={run.revision} upstream={upstreamOf(waitingGate.node)} extraUpstream={waitingGate.node === "approve_export" ? "qa" : undefined}
+        artifactHash={pending.get(waitingGate.node)!.artifactHash} disabled={busy || stale} onDecide={d => decide(waitingGate.node, d)} />}
+
+      {final && <div className="card" data-testid="final-video"><h3>Final video</h3><AssetView asset={final.asset} label="export" />
+        <div className="muted" style={{ marginTop: 6 }}>Served with HTTP Range, so you can seek without downloading the whole file.</div></div>}
+      {run?.status === "succeeded" && final && <PublishPanel projectId={p.projectId} asset={final.asset} />}
+
+      {p.artifacts.length > 0 && <details className="card"><summary>All artifacts ({p.artifacts.length})</summary><table className="t"><tbody>{p.artifacts.map((a, i) => <tr key={i}><td className="mono">{a.nodeId}</td><td>{a.asset.mime}</td><td className="mono">{a.asset.sha256.slice(0, 12)}</td><td><a href={`/api/assets/${a.asset.sha256}/content`} target="_blank" rel="noreferrer">open</a></td></tr>)}</tbody></table></details>}
+    </div>
+  );
+}
+
+function ReviewCard({ gate, title, runId, revision, upstream, extraUpstream, artifactHash, disabled, onDecide }: { gate: string; title: string; runId: string; revision: number; upstream?: string; extraUpstream?: string; artifactHash: string; disabled: boolean; onDecide: (d: "approve" | "reject") => void }) {
+  const [d, setD] = useState<NodeDetail | null>(null); const [qa, setQa] = useState<NodeDetail | null>(null);
+  useEffect(() => { if (upstream) api.nodeDetail(runId, upstream).then(setD).catch(() => {}); if (extraUpstream) api.nodeDetail(runId, extraUpstream).then(setQa).catch(() => {}); }, [runId, upstream, extraUpstream]);
+  const script: any = d?.outputs && (d.outputs as any).script;
+  const assets: AssetRef[] = d?.assets ?? [];
+  return (
+    <div className="card" style={{ borderColor: "var(--amber)" }} data-testid="review-card" data-gate={gate}>
+      <h3>Review: {title}</h3>
+      <div className="muted" style={{ marginBottom: 8 }}>You are approving the exact artifact below. If anything upstream changes, this approval is rejected as stale.</div>
+      {script?.scenes && <table className="t" style={{ marginBottom: 10 }}><thead><tr><th>#</th><th>Narration</th><th>Frames</th></tr></thead><tbody>{script.scenes.map((s: any) => <tr key={s.id}><td>{s.order + 1}</td><td>{s.narration}</td><td className="mono">{s.targetFrames}</td></tr>)}</tbody></table>}
+      {gate === "approve_look" && <div className="thumbs">{assets.map(a => <AssetView key={a.sha256} asset={a} label={String(a.meta?.scene ?? "")} />)}</div>}
+      {(gate === "approve_preview" || gate === "approve_export") && assets.filter(a => a.mime.startsWith("video/")).map(a => <AssetView key={a.sha256} asset={a} label={upstream} />)}
+      {qa?.outputs && <details open><summary>QA report</summary><pre className="json mono">{JSON.stringify((qa.outputs as any).report ?? qa.outputs, null, 1)}</pre></details>}
+      {!d && upstream && <div className="muted">Loading artifact...</div>}
+      <div className="lbl" style={{ marginTop: 8 }}>Bound to</div>
+      <div className="mono hash" data-testid="bound-hash">artifact {artifactHash}</div><div className="mono">graph revision {revision} · run {runId}</div>
+      <div className="row" style={{ marginTop: 10 }}>
+        <button className="primary" disabled={disabled} onClick={() => onDecide("approve")} data-testid="approve">Approve {title.replace(/^\d\. /, "").toLowerCase()}</button>
+        <button className="danger" disabled={disabled} onClick={() => onDecide("reject")} data-testid="reject">Reject</button>
+      </div>
+    </div>
+  );
+}
+
+const PLAT_LABEL: Record<string, string> = { youtube: "YouTube Shorts", tiktok: "TikTok", instagram: "Instagram Reels" };
+function PublishPanel({ projectId, asset }: { projectId: string; asset: AssetRef }) {
+  const [info, setInfo] = useState<{ provider: string; dryRun: boolean; accounts: { id: string; platform: string; username?: string; idSuffix: string; canPost: boolean }[] } | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [title, setTitle] = useState(""); const [summary, setSummary] = useState("");
+  const [results, setResults] = useState<{ platform: string; account: string; status: string; error?: string; preview?: unknown }[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.publishAccounts().then(setInfo).catch(e => setLoadErr(errMsg(e))); }, []);
+  const dry = info?.dryRun === true;
+
+  const go = async () => {
+    if (!info || !dry) return; setBusy(true); setResults([]);
+    const out: typeof results = [];
+    try {
+      const accts = info.accounts.filter(a => picked.has(a.id));
+      const d = await api.publishDraft({ projectId, exportId: asset.sha256.slice(0, 16), assetPath: asset.path,
+        media: { sha256: asset.sha256, sizeBytes: asset.size, mime: asset.mime, width: asset.width, height: asset.height, durationMs: asset.durationMs },
+        destinations: accts.map(a => ({ platform: a.platform, accountId: a.id, generate: { title, summary, aiGenerated: true } })) });
+      for (const dest of d.destinations) {
+        const a = accts.find(x => x.platform === dest.platform); const label = `${PLAT_LABEL[dest.platform] ?? dest.platform} · ${a?.idSuffix ?? ""}`;
+        if (!dest.job) { out.push({ platform: dest.platform, account: label, status: "rejected", error: dest.error ?? "draft rejected" }); continue; }
+        try { await api.publishApprove(dest.job.id); const r = await api.publishDryRun(dest.job.id); out.push({ platform: dest.platform, account: label, status: r.run?.dryRun ? "dry run only: nothing sent" : (r.run?.status ?? r.job.status), preview: r.run?.requestPreview, error: r.run?.blocked ?? r.run?.error }); }
+        catch (e) { out.push({ platform: dest.platform, account: label, status: "failed", error: errMsg(e) }); }
+      }
+    } catch (e) { out.push({ platform: "-", account: "-", status: "failed", error: errMsg(e) }); }
+    setResults(out); setBusy(false);
+  };
+
+  return (
+    <div className="card" data-testid="publish-panel">
+      <h3>Publish <span className="badge warn" style={{ marginLeft: 6 }}>DRY RUN</span></h3>
+      <div className="muted" style={{ marginBottom: 8 }}>This builds and validates the publish request and shows what would be sent. Nothing is uploaded or posted from this screen.</div>
+      {loadErr && <div className="banner warn" style={{ borderRadius: 6 }} data-testid="publish-unavailable">Publishing provider unavailable: {loadErr}. Configure the provider on the server; this UI stays dry-run.</div>}
+      {info && !dry && <div className="banner err" style={{ borderRadius: 6 }}>The server reports live publishing is enabled. This UI is dry-run only and will not submit.</div>}
+      {info && <>
+        <div className="muted" style={{ marginBottom: 6 }}>Provider: <b>{info.provider}</b></div>
+        {info.accounts.length === 0 && <div className="muted">No connected accounts.</div>}
+        {info.accounts.map(a => <label key={a.id} className="row" style={{ marginBottom: 4 }}><input type="checkbox" style={{ width: "auto" }} disabled={!a.canPost} checked={picked.has(a.id)} onChange={e => { const n = new Set(picked); e.target.checked ? n.add(a.id) : n.delete(a.id); setPicked(n); }} aria-label={`${a.platform} ${a.idSuffix}`} /> {PLAT_LABEL[a.platform] ?? a.platform} · {a.username ?? ""} <span className="muted mono">{a.idSuffix}</span></label>)}
+        <label className="field" style={{ marginTop: 8 }}><span>Title</span><input aria-label="Publish title" value={title} onChange={e => setTitle(e.target.value)} /></label>
+        <label className="field"><span>Description</span><textarea aria-label="Publish description" rows={2} value={summary} onChange={e => setSummary(e.target.value)} /></label>
+        <div className="muted" style={{ marginBottom: 8 }}>Marked as AI-generated. Visibility defaults to private.</div>
+        <button disabled={!dry || busy || !picked.size || !title.trim() || !summary.trim()} onClick={go} data-testid="publish-dry-run">{busy ? "Working..." : "Run dry-run publish"}</button>
+      </>}
+      {results.length > 0 && <table className="t" style={{ marginTop: 10 }} data-testid="publish-results"><tbody>{results.map((r, i) => <tr key={i}><td>{r.account}</td><td data-testid="publish-status">{r.status}{r.error ? `: ${r.error}` : ""}</td><td>{r.preview ? <details><summary>request preview</summary><pre className="json mono">{JSON.stringify(r.preview, null, 1)}</pre></details> : null}</td></tr>)}</tbody></table>}
+    </div>
+  );
+}

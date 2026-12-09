@@ -1,0 +1,65 @@
+// Typed client for the StoryForge loopback API (src/api/server.ts). No secrets ever pass through the browser.
+export interface PortDef { key: string; type: string; required?: boolean; multiple?: boolean; default?: unknown }
+export interface NodeType {
+  type: string; version: number; label: string; category: string; description: string;
+  inputs: PortDef[]; outputs: PortDef[]; capabilities: Record<string, boolean>;
+  heavy: boolean; approval: boolean; available: boolean; unavailable?: string; paramsSchema: JsonSchema;
+}
+export interface JsonSchema { type?: string; properties?: Record<string, JsonSchema>; required?: string[]; enum?: unknown[]; default?: unknown; minimum?: number; maximum?: number; items?: JsonSchema; description?: string }
+export interface WfNode { id: string; type: string; version: number; params: Record<string, unknown>; position: { x: number; y: number }; label?: string; disabled?: boolean }
+export interface WfEdge { id: string; from: { nodeId: string; port: string }; to: { nodeId: string; port: string } }
+export interface Workflow { schemaVersion: 1; id: string; revision: number; name: string; nodes: WfNode[]; edges: WfEdge[]; outputs: { nodeId: string; port: string }[]; viewport?: { x: number; y: number; zoom: number }; customized?: boolean; meta?: Record<string, unknown> }
+export interface WorkflowSummary { id: string; name: string; revision: number; updatedAt: number; customized: boolean; creatorProjectId?: string; nodeCount: number }
+export interface Issue { level: "error" | "warning"; nodeId?: string; port?: string; code: string; message: string }
+export interface AssetRef { kind: "asset"; id: string; path: string; sha256: string; size: number; mime: string; width?: number; height?: number; durationMs?: number; meta?: Record<string, unknown> }
+export interface NodeRunView { nodeId: string; status: string; error?: string; cacheHit: boolean; startedAt?: number; finishedAt?: number; inputHash?: string; cacheKey?: string; artifactHash?: string }
+export interface RunView { id: string; workflowId: string; revision: number; status: string; interrupted?: boolean; graphHash?: string; targets: string[]; createdAt: number; updatedAt: number; error?: string; continuedFrom?: string; continuedBy?: string; nodes?: NodeRunView[] }
+export interface RunEvent { seq: number; runId: string; nodeId?: string; kind: string; status?: string; data?: any; at: number }
+export interface NodeDetail extends NodeRunView { runId: string; outputs?: Record<string, unknown>; assets: AssetRef[]; events: RunEvent[] }
+export interface CreatorProject {
+  projectId: string; workflowId: string; createdAt: number; customized: boolean; workflow: Workflow;
+  latestRun: RunView | null; artifacts: { nodeId: string; asset: AssetRef }[]; pendingApprovals: { nodeId: string; artifactHash: string; reason?: string }[];
+}
+export interface StyleInfo { id: string; name: string; category?: string; description?: string; palette?: string[] }
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string, public details?: any) { super(message); }
+}
+async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, { method, headers: body !== undefined ? { "content-type": "application/json" } : undefined, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const text = await res.text(); let data: any; try { data = text ? JSON.parse(text) : undefined; } catch { data = { message: text.slice(0, 200) }; }
+  if (!res.ok) throw new ApiError(res.status, data?.code ?? data?.error ?? "ERROR", data?.message ?? `HTTP ${res.status}`, data);
+  return data as T;
+}
+const get = <T,>(u: string) => call<T>("GET", u), post = <T,>(u: string, b?: unknown) => call<T>("POST", u, b ?? {}), patch = <T,>(u: string, b: unknown) => call<T>("PATCH", u, b);
+
+export const api = {
+  health: () => get<any>("/api/health"),
+  nodeTypes: () => get<NodeType[]>("/api/node-types"),
+  styles: () => get<StyleInfo[]>("/api/styles"),
+  workflows: () => get<WorkflowSummary[]>("/api/workflows"),
+  workflow: (id: string, revision?: number) => get<Workflow>(`/api/workflows/${id}${revision ? `?revision=${revision}` : ""}`),
+  revisions: (id: string) => get<{ revision: number; savedAt: number }[]>(`/api/workflows/${id}/revisions`),
+  createWorkflow: (wf: unknown) => post<Workflow>("/api/workflows", wf),
+  importWorkflow: (wf: unknown) => post<{ workflow: Workflow; stripped: unknown[]; issues: Issue[] }>("/api/workflows/import", wf),
+  exportWorkflow: (id: string) => get<Workflow>(`/api/workflows/${id}/export`),
+  saveWorkflow: (id: string, body: { expectedRevision: number; name?: string; nodes?: WfNode[]; edges?: WfEdge[]; outputs?: unknown[]; viewport?: unknown }) => patch<{ workflow: Workflow; issues: Issue[] }>(`/api/workflows/${id}`, body),
+  validate: (id: string, revision?: number) => post<{ ok: boolean; issues: Issue[]; revision: number; graphHash?: string }>(`/api/workflows/${id}/validate`, { revision }),
+  run: (id: string, revision: number, targets: string[]) => post<{ runId: string }>(`/api/workflows/${id}/runs`, { revision, ...(targets.length ? { targets } : {}) }),
+  runs: (id: string) => get<RunView[]>(`/api/workflows/${id}/runs`),
+  runView: (id: string) => get<RunView>(`/api/runs/${id}`),
+  events: (id: string, after: number) => get<{ events: RunEvent[]; last: number; status: string }>(`/api/runs/${id}/events?after=${after}`),
+  cancel: (id: string) => post<{ status: string }>(`/api/runs/${id}/cancel`),
+  approve: (runId: string, b: { nodeId: string; artifactHash: string; decision: "approve" | "reject"; actor: string }) => post<{ continuedRunId?: string }>(`/api/runs/${runId}/approve`, b),
+  nodeDetail: (runId: string, nodeId: string) => get<NodeDetail>(`/api/runs/${runId}/nodes/${nodeId}`),
+  createCreator: (body: unknown) => post<{ projectId: string; workflowId: string; revision: number; heuristic: boolean; nodeCount: number }>("/api/creator/projects", body),
+  creator: (id: string) => get<CreatorProject>(`/api/creator/projects/${id}`),
+  publishAccounts: () => get<{ provider: string; dryRun: boolean; accounts: { id: string; platform: string; username?: string; idSuffix: string; canPost: boolean }[] }>("/api/publishing/accounts"),
+  publishDraft: (b: unknown) => post<{ groupId: string; destinations: any[] }>("/api/publishing/drafts", b),
+  publishApprove: (id: string) => post<any>(`/api/publishing/jobs/${id}/approve`, {}),
+  publishDryRun: (id: string) => post<{ job: any; run?: any }>(`/api/publishing/jobs/${id}/schedule`, {}),
+  publishJob: (id: string) => get<any>(`/api/publishing/jobs/${id}`),
+};
+export const assetUrl = (a: Pick<AssetRef, "sha256">) => `/api/assets/${a.sha256}/content`;
+export const fmtMs = (ms?: number) => (ms === undefined ? "" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+export const errMsg = (e: unknown) => (e instanceof ApiError ? `${e.code}: ${e.message}` : String((e as any)?.message ?? e));

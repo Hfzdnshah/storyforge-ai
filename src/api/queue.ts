@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { runWorkflow, validateWorkflow } from "../runtime/index.js";
 import { StudioService } from "./service.js";
+import { primeComfyForWorkflow } from "./comfyPrime.js";
 import { ApiError, conflict, invalid, notFound } from "./errors.js";
 
 interface Job { runId: string; workflowId: string; revision: number; targets: string[]; graph: unknown; continuedFrom?: string }
@@ -58,6 +59,7 @@ export class RunQueue {
         const job = this.jobs.shift()!; this.current = job; const ctl = this.controllers.get(job.runId)!;
         this.setState(job.runId, "started");
         try {
+          await primeComfyForWorkflow(job.graph); // non-fatal; no-op without comfy nodes
           await runWorkflow(job.graph, { dataRoot: this.svc.dataRoot, store: this.svc.store, runId: job.runId, targets: job.targets, signal: ctl.signal, concurrency: 2, approvals: this.svc.approvalsMap(job.workflowId), services: { projectRoot: this.projectRoot, policy: this.policy } });
           this.setState(job.runId, "done");
         } catch (e: any) { this.setState(job.runId, "failed", String(e?.message ?? e).slice(0, 2000)); }

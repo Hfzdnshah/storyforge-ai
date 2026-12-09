@@ -1,6 +1,7 @@
 import type { Script } from "../schema/index.js";
 export interface TLScene { id: string; start: number; end: number; motif: string; seed: number; captions: { start: number; end: number; text: string }[]; narration: string }
-export interface Timeline { fps: number; width: number; height: number; totalFrames: number; scenes: TLScene[]; captionAccuracy: "estimated-from-word-count" | "measured" }
+export type CaptionAccuracy = "estimated-from-word-count" | "measured-speech-span-word-proportional" | "measured-from-tts-scene-durations";
+export interface Timeline { fps: number; width: number; height: number; totalFrames: number; scenes: TLScene[]; captionAccuracy: CaptionAccuracy }
 const MOTIFS = ["run", "discover", "dilemma", "choice", "resolve"];
 export function splitCaption(text: string, frames: number, maxWords = 7): { start: number; end: number; text: string }[] {
   const words = text.split(/\s+/).filter(Boolean); if (!words.length) return [];
@@ -36,4 +37,32 @@ export function toSrt(tl: Timeline): string {
   let i = 1; const out: string[] = [];
   for (const s of tl.scenes) for (const c of s.captions) out.push(`${i++}\n${t(s.start + c.start)} --> ${t(s.start + c.end)}\n${c.text}\n`);
   return out.join("\n");
+}
+
+/** Real voice timing, in absolute seconds on the timeline clock. sceneSpans (TTS) beat a single speech span (imported voice). */
+export interface VoiceTiming { sceneSpans?: { id: string; startSec: number; endSec: number }[]; speech?: { startSec: number; endSec: number } }
+const wc = (t: string) => t.split(/\s+/).filter(Boolean).length;
+/**
+ * Re-time captions to measured voice durations. Within each scene the existing caption chunks are spread over the
+ * measured speech window proportionally to their word counts (the voice file carries no per-word timestamps, so this
+ * is NOT word-level alignment). Scenes without a usable window keep their estimated captions. Scene frames never change.
+ */
+export function alignTimelineToVoice(tl: Timeline, v: VoiceTiming): Timeline {
+  const wins = new Map<string, [number, number]>();
+  if (v.sceneSpans?.length) for (const s of v.sceneSpans) wins.set(s.id, [s.startSec, s.endSec]);
+  else if (v.speech && v.speech.endSec > v.speech.startSec) {
+    const ws = tl.scenes.map(s => wc(s.narration) || s.captions.reduce((n, c) => n + wc(c.text), 0)); const total = ws.reduce((a, b) => a + b, 0); let acc = 0;
+    if (total) tl.scenes.forEach((s, i) => { const d = v.speech!.endSec - v.speech!.startSec; wins.set(s.id, [v.speech!.startSec + (acc / total) * d, v.speech!.startSec + ((acc + ws[i]) / total) * d]); acc += ws[i]; });
+  }
+  let changed = false;
+  const scenes = tl.scenes.map(s => {
+    const w = wins.get(s.id); if (!w || !s.captions.length) return s;
+    const dur = s.end - s.start; const a = Math.max(0, Math.round(Math.max(w[0], s.start / tl.fps) * tl.fps) - s.start), b = Math.min(dur, Math.round(Math.min(w[1], s.end / tl.fps) * tl.fps) - s.start);
+    if (b - a < s.captions.length) return s;
+    const ws = s.captions.map(c => Math.max(1, wc(c.text))), total = ws.reduce((x, y) => x + y, 0); let acc = 0, prev = a; const out = [];
+    for (let i = 0; i < s.captions.length; i++) { acc += ws[i]; const left = s.captions.length - 1 - i; const end = i === s.captions.length - 1 ? b : Math.min(b - left, Math.max(prev + 1, a + Math.round((acc / total) * (b - a)))); out.push({ start: prev, end, text: s.captions[i].text }); prev = end; }
+    changed = true; return { ...s, captions: out };
+  });
+  if (!changed) return tl;
+  return { ...tl, scenes, captionAccuracy: v.sceneSpans?.length ? "measured-from-tts-scene-durations" : "measured-speech-span-word-proportional" };
 }

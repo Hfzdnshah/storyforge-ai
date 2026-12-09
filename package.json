@@ -7,7 +7,10 @@
     "sf": "tsx src/cli/index.ts",
     "api": "tsx src/api/main.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "web:dev": "npm --prefix web run dev",
+    "web:build": "npm --prefix web run build",
+    "e2e": "npm run web:build && node web/e2e/run.cjs"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
