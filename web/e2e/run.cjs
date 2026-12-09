@@ -204,6 +204,17 @@ async function startApi() {
       const pubs = await J("GET", "/api/publishing/jobs"); assert(pubs.body.jobs.length === pubBefore, "the queue created no publishing job");
     });
 
+    await step("styles: custom caption look with live preview, saved and offered in the picker", async () => {
+      await page.goto(base + "/styles"); await page.getByTestId("style-preview").waitFor({ timeout: 15000 });
+      const first = await page.getByTestId("style-preview").getAttribute("src"); await page.getByLabel("Caption position").selectOption("center"); await page.getByLabel("Font size").fill("80");
+      await page.waitForFunction(old => document.querySelector("[data-testid=style-preview]")?.getAttribute("src") !== old, first, { timeout: 15000 }); await shot("13-styles-preview");
+      await page.getByLabel("Caption box colour").fill("#808080"); await page.getByLabel("Caption text colour").fill("#888888"); await page.getByTestId("style-error").waitFor({ timeout: 10000 }); assert(await page.getByTestId("save-variant").isDisabled(), "unreadable caption colours cannot be saved");
+      await page.getByLabel("Caption box colour").fill("#102030"); await page.getByLabel("Caption text colour").fill("#ffffff"); await page.getByLabel("Style name").fill("E2E center"); await page.waitForFunction(() => !document.querySelector("[data-testid=style-error]"), null, { timeout: 10000 });
+      await page.getByTestId("save-variant").click(); await page.getByTestId("my-styles").waitFor(); assert((await page.getByTestId("my-styles").innerText()).includes("E2E center"), "variant listed");
+      const st = (await J("GET", "/api/styles")).body; assert(st.some(x => x.variantOf === "SF01" && x.name === "E2E center"), "variant offered by /api/styles");
+      assert(st.find(x => x.id === "SF01").name === "Lantern Fables", "built-in unchanged");
+    });
+
     assert(!consoleErrors.some(e => !/favicon|status of 422/.test(e)), "browser console errors: " + consoleErrors.join(" | "));
 
     console.log(`\nALL ${results.length} STEPS PASSED in ${((Date.now() - t0) / 1000).toFixed(1)} s. screenshots: ${shots}`);

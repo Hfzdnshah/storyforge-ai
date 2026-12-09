@@ -77,6 +77,12 @@ export const api = {
   seriesCancel: (id: string) => post<{ cancelled: unknown[] }>(`/api/series/${id}/queue/cancel`),
   publishDefaults: (id: string) => get<{ source: "series" | "project"; series?: string; episode?: number; title: string; summary: string; hashtags: string[]; language: "en" | "ms" }>(`/api/creator/projects/${id}/publish-defaults`),
   platformFit: (id: string) => get<{ rendered: boolean; platforms: PlatformFitApi[] }>(`/api/creator/projects/${id}/platform-fit`),
+  styleVariantCreate: (baseId: string, name: string, overrides: unknown) => post<{ style: { id: string; name: string }; warnings: string[] }>("/api/styles/variants", { baseId, name, overrides }),
+  styleVariantDelete: (id: string) => call<void>("DELETE", `/api/styles/variants/${id}`),
+  stylePreview: async (baseId: string, overrides: unknown, caption?: string): Promise<string> => {
+    const res = await fetch("/api/styles/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ baseId, overrides, ...(caption ? { caption } : {}) }) });
+    if (!res.ok) { const d: any = await res.json().catch(() => ({})); throw new ApiError(res.status, d?.code ?? "ERROR", d?.message ?? `HTTP ${res.status}`, d); } return URL.createObjectURL(await res.blob());
+  },
   createCreator: (body: unknown) => post<{ projectId: string; workflowId: string; revision: number; heuristic: boolean; nodeCount: number }>("/api/creator/projects", body),
   editScenes: (projectId: string, expectedRevision: number, ops: SceneOp[]) => post<{ revision: number; workflow: Workflow }>(`/api/creator/projects/${projectId}/scenes`, { expectedRevision, ops }),
   providers: () => get<{ providers: ProviderStatus[]; settings: EngineSettings }>("/api/providers"),

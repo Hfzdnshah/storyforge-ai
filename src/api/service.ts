@@ -153,6 +153,10 @@ export class StudioService {
     return { projectId: pid, workflowId: p.workflow_id, createdAt: p.created_at, customized: !!workflow.customized, workflow, latestRun: latest ? this.runView(latest) : null, artifacts: this.artifactsOfWorkflow(p.workflow_id), pendingApprovals: latest ? this.pendingApprovals(latest) : [] };
   }
 
+  /** Ids of workflows whose style node uses `styleId` (a custom style in use must not be deleted from under a project). */
+  workflowsUsingStyle(styleId: string): string[] {
+    return (this.store.db.prepare("SELECT id, json FROM workflow").all() as any[]).filter(r => { try { return (JSON.parse(r.json).nodes ?? []).some((n: any) => n.type === "core.style_preset" && n.params?.styleId === styleId); } catch { return false; } }).map(r => String(r.id));
+  }
   /** Starting values for a publish draft: the series episode's caption and hashtags when the project is an episode, else the project's own title and idea. Read-only. */
   publishDefaults(pid: string) {
     const p = this.getCreatorProject(pid); const meta: any = (p.workflow as any).meta ?? {}; const language = meta.language === "ms" ? "ms" : "en";

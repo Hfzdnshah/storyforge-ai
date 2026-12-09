@@ -11,7 +11,7 @@ export interface StyleSpec {
   typography: { family: string; size: number; weight: number };
   caption: { position: "bottom" | "center"; maxLines: number; safeMargins: { side: number; top: number; bottom: number } };
   motion: { tempo: number; transitionFrames: number };
-  license: string; /** text-to-image look for ComfyUI scene images */ imagePrompt?: string; description: string; recommendedUse: string; complexity: "low" | "medium" | "high";
+  /** set on user variants: the built-in style they were made from */ variantOf?: string; license: string; /** text-to-image look for ComfyUI scene images */ imagePrompt?: string; description: string; recommendedUse: string; complexity: "low" | "medium" | "high";
 }
 export interface StyleRenderer {
   key: string; version: number;

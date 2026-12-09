@@ -5,7 +5,7 @@ import fastifyStatic from "@fastify/static";
 import { z } from "zod";
 import "../nodes/index.js";
 import { RunStore, listNodes } from "../runtime/index.js";
-import { loadStyles } from "../renderer/styles.js";
+import { loadStyles } from "../renderer/styles.js"; import { VariantError, VariantName, buildVariant, deleteVariant, nextVariantId, previewVariant, saveVariant, setUserStylesDir } from "../renderer/variants.js";
 import { run as runCmd } from "../renderer/ffmpeg.js";
 import { loadSettings, saveSettings, Settings } from "../providers/settings.js"; import { providerStatuses } from "../providers/status.js"; import { generateScript, OllamaError } from "../providers/ollama.js";
 import { StudioService } from "./service.js";
@@ -51,7 +51,26 @@ export async function createServer(o: ServerOptions): Promise<StudioServer> {
   let ffmpegProbe: Promise<{ ok: boolean; version?: string }> | undefined;
   const probeFfmpeg = () => ffmpegProbe ??= runCmd("ffmpeg", ["-version"]).then(r => ({ ok: r.code === 0, version: r.stdout.split("\n")[0] })).catch(() => ({ ok: false }));
   app.get("/api/health", async () => ({ ok: true, node: process.version, ffmpeg: await probeFfmpeg(), queue: { depth: queue.depth }, nodeTypes: listNodes().length, styles: loadStyles().length, recoveredInterruptedRuns: recovered.length, integrations: { comfy: "not_probed", publishing: "not_configured" } }));
-  app.get("/api/styles", async () => loadStyles().map(s => ({ id: s.id, name: s.name, category: s.category, version: s.version, tags: s.tags, description: s.description, recommendedUse: s.recommendedUse, complexity: s.complexity, license: s.license, palette: s.palette })));
+  // custom style variants: a built-in style plus validated colour/caption/motion overrides, stored under <data>/styles. Built-ins are never modified.
+  setUserStylesDir(path.join(dataRoot, "styles"));
+  const vErr = (e: unknown) => { if (e instanceof VariantError) throw e.code === "NOT_FOUND" ? notFound("custom style") : e.code === "IN_USE" ? conflict("CONFLICT", e.message) : invalid(e.message); throw e; };
+  const builtin = (id: unknown) => { const b = loadStyles().find(x => x.id === id && !x.variantOf); if (!b) throw invalid(`unknown built-in style "${String(id)}"`); return b; };
+  app.post("/api/styles/variants", async (req, reply) => {
+    const b: any = req.body ?? {}; try {
+      const base = builtin(b.baseId); const name = VariantName.parse(b.name); const id = nextVariantId(base.id, loadStyles().map(x => x.id));
+      const { style, warnings } = buildVariant(base, id, name, b.overrides ?? {}); saveVariant(style); return reply.status(201).send({ style, warnings });
+    } catch (e) { if (e instanceof z.ZodError) throw invalid("name is required (1-60 characters)"); return vErr(e); }
+  });
+  app.delete("/api/styles/variants/:id", async (req, reply) => {
+    const id = (req.params as any).id; try { const users = service.workflowsUsingStyle(id); if (users.length) throw new VariantError(`${id} is used by ${users.length} project(s); change their style first`, "IN_USE"); deleteVariant(id); return reply.status(204).send(); } catch (e) { return vErr(e); }
+  });
+  app.post("/api/styles/preview", async (req, reply) => {
+    const b: any = req.body ?? {}; try {
+      const style = b.overrides !== undefined ? buildVariant(builtin(b.baseId), "preview-v1", "Preview", b.overrides).style : loadStyles().find(x => x.id === b.styleId); if (!style) throw invalid(`unknown style "${String(b.styleId)}"`);
+      return reply.header("cache-control", "no-store").type("image/png").send(previewVariant(style, typeof b.motif === "string" ? b.motif : undefined, typeof b.caption === "string" ? b.caption : undefined));
+    } catch (e) { return vErr(e); }
+  });
+  app.get("/api/styles", async () => loadStyles().map(s => ({ id: s.id, name: s.name, category: s.category, version: s.version, tags: s.tags, description: s.description, recommendedUse: s.recommendedUse, complexity: s.complexity, license: s.license, palette: s.palette, ...(s.variantOf ? { variantOf: s.variantOf } : {}) })));
   app.get("/api/node-types", async () => service.nodeTypes());
 
   // ---- workflows ----

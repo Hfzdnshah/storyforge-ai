@@ -1,4 +1,5 @@
 import { Series } from "./Series";
+import { Styles } from "./Styles";
 import { useCallback, useEffect, useState } from "react";
 import { Studio } from "./Studio";
 import { Creator } from "./Creator";
@@ -7,14 +8,15 @@ import { Engines } from "./Engines";
 import { LogPanel, NotifyProvider, useLog } from "./notify";
 
 /** Tiny path router: /, /creator[/:projectId], /studio[/:workflowId]. The API serves index.html for these paths. */
-export interface Route { view: "dashboard" | "creator" | "studio" | "engines" | "series"; id?: string }
-const parse = (p: string): Route => { const m = /^\/(studio|creator|engines|series)(?:\/([^/]+))?/.exec(p); return m ? { view: m[1] as Route["view"], id: m[2] } : { view: "dashboard" }; };
+export interface Route { view: "dashboard" | "creator" | "studio" | "engines" | "series" | "styles"; id?: string }
+const parse = (p: string): Route => { const m = /^\/(studio|creator|engines|series|styles)(?:\/([^/]+))?/.exec(p); return m ? { view: m[1] as Route["view"], id: m[2] } : { view: "dashboard" }; };
 const path = (view: Route["view"], id?: string) => (view === "dashboard" ? "/" : `/${view}${id ? `/${id}` : ""}`);
 
 const ITEMS: { view: Route["view"]; label: string; glyph: string; hint: string }[] = [
   { view: "dashboard", label: "Dashboard", glyph: "▦", hint: "All projects and what needs you" },
   { view: "creator", label: "Creator Studio", glyph: "▶", hint: "Make a video step by step" },
   { view: "series", label: "Series", glyph: "☰", hint: "Series bible and batch of episodes" },
+  { view: "styles", label: "Styles", glyph: "◐", hint: "Make your own caption look from a built-in style" },
   { view: "studio", label: "Node Studio", glyph: "⬡", hint: "Edit the production graph" },
   { view: "engines", label: "Engines", glyph: "⚙", hint: "ComfyUI, Ollama, voice: status and settings" },
 ];
@@ -46,7 +48,7 @@ function Shell() {
       </nav>
       <div className="workarea">
         <div className="main">
-          {route.view === "dashboard" ? <Dashboard nav={nav} /> : route.view === "creator" ? <Creator projectId={route.id} nav={nav} /> : route.view === "engines" ? <Engines /> : route.view === "series" ? <Series id={route.id} nav={nav} /> : <Studio workflowId={route.id} nav={nav} />}
+          {route.view === "dashboard" ? <Dashboard nav={nav} /> : route.view === "creator" ? <Creator projectId={route.id} nav={nav} /> : route.view === "engines" ? <Engines /> : route.view === "series" ? <Series id={route.id} nav={nav} /> : route.view === "styles" ? <Styles /> : <Studio workflowId={route.id} nav={nav} />}
         </div>
         {logOpen && <LogPanel onClose={() => setLogOpen(false)} />}
       </div>
