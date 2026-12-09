@@ -92,3 +92,12 @@ describe("creator API", () => {
     expect((await call("POST", "/api/creator/projects", { ...brief, durationSeconds: 20 })).status).toBe(422); expect((await call("GET", "/api/creator/projects/proj_x")).status).toBe(404);
   });
 });
+
+import { narrationFit } from "../web/src/narration.js";
+describe("narration overrun estimate", () => {
+  it("flags narration longer than its scene and suggests a length that fits", () => {
+    const t = "word ".repeat(30).trim(); // 30 words @150wpm = 12s + pad
+    const f = narrationFit(t, 3, 150); expect(f.over).toBe(true); expect(f.needSec).toBeCloseTo(12.3, 1); expect(f.suggestSec).toBeGreaterThanOrEqual(f.needSec); expect(narrationFit(t, f.suggestSec, 150).over).toBe(false);
+    expect(narrationFit("Here is why it matters.", 3, 150).over).toBe(false); expect(narrationFit("  ", 3, 150).over).toBe(false);
+  });
+});

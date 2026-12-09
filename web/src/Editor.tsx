@@ -1,3 +1,4 @@
+import { narrationFit } from "./narration";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, assetUrl, type AssetRef, type SceneOp, type Workflow } from "./api";
 import { useNotify } from "./notify";
@@ -78,7 +79,8 @@ export function useSceneDraft(projectId: string, wf: Workflow | null, refresh: (
   const undo = useCallback(() => { const prev = past.current.pop(); if (!prev) return; future.current.unshift(cur.current); last.current = { key: "", at: 0 }; apply(prev); }, [apply]);
   const redo = useCallback(() => { const nx = future.current.shift(); if (!nx) return; past.current.push(cur.current); last.current = { key: "", at: 0 }; apply(nx); }, [apply]);
 
-  return { draft, fps: src.fps, editable: src.editable, state, change, undo, redo, canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
+  const vn = wf?.nodes.find(n => n.id === "final_voice"); const voiceWpm: number | null = vn ? Number((vn.params as any)?.wpm) || 150 : null;
+  return { draft, voiceWpm, fps: src.fps, editable: src.editable, state, change, undo, redo, canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
 }
 export type SceneDraftApi = ReturnType<typeof useSceneDraft>;
 const fmt = (frames: number, fps: number) => `${(frames / fps).toFixed(1)}s`;
@@ -121,6 +123,7 @@ export function Storyboard({ a, frames, framesFresh, sel, setSel }: { a: SceneDr
           <div className="sbmeta"><b>{i + 1}</b> <span className="muted mono">{fmt(s.targetFrames, fps)}</span><span className="grow" />
             <button className="ghost" aria-label={`Move scene ${i + 1} earlier`} disabled={i === 0} onClick={() => move(s.id, i - 1)} data-testid="scene-left">◀</button>
             <button className="ghost" aria-label={`Move scene ${i + 1} later`} disabled={i === draft.scenes.length - 1} onClick={() => move(s.id, i + 1)} data-testid="scene-right">▶</button></div>
+          {a.voiceWpm && narrationFit(s.narration, s.targetFrames / fps, a.voiceWpm).over && <div className="badge warn" data-testid="overrun-badge" title="The voice-over is likely longer than this scene and will be cut off. Select the scene to fix it.">⚠ voice too long</div>}
           <div className="sbtext">{s.narration}</div>
         </li>); })}
     </ol>
@@ -164,6 +167,11 @@ export function SceneProps({ a, id, frame, framesFresh, onClose }: { a: SceneDra
       <div className="row"><h3 style={{ margin: 0 }} className="grow">Scene {s.order + 1}</h3><button className="ghost" onClick={onClose}>Back to project</button></div>
       {frame ? <div style={{ position: "relative", display: "inline-block", margin: "8px 0" }}><img src={assetUrl(frame)} alt={`Storyboard frame for scene ${s.order + 1}`} style={{ height: 150, borderRadius: 6, border: "1px solid var(--line)", opacity: framesFresh ? 1 : .5 }} />{!framesFresh && <span className="badge warn" style={{ position: "absolute", left: 4, top: 4 }}>outdated</span>}</div> : <div className="muted" style={{ margin: "8px 0" }}>No storyboard frame yet. It appears after the Look step.</div>}
       <label className="field"><span>Narration</span><textarea aria-label="Narration" rows={4} maxLength={600} aria-invalid={bad(s.narration)} value={s.narration} onChange={e => set({ narration: e.target.value }, `n:${id}`)} /></label>
+      {a.voiceWpm && (() => { const f = narrationFit(s.narration, s.targetFrames / fps, a.voiceWpm!); return f.over ? (
+        <div role="alert" className="warnbox" data-testid="overrun-warning" style={{ border: "1px solid var(--warn)", borderRadius: 6, padding: 8, margin: "6px 0" }}>
+          ⚠ The narration needs about {f.needSec.toFixed(1)}s but this scene is {f.sceneSec.toFixed(1)}s, so the voice would be cut off.{" "}
+          <button onClick={() => set({ targetFrames: Math.min(MAX_FRAMES, Math.round(f.suggestSec * fps)) }, "")} data-testid="extend-scene">Extend scene to {f.suggestSec.toFixed(1)}s</button>
+          <span className="muted"> (the video gets longer), or shorten the narration.</span></div>) : null; })()}
       <label className="field"><span>Caption (what viewers read)</span><textarea aria-label="Caption" rows={2} maxLength={600} aria-invalid={bad(s.captionText)} value={s.captionText} onChange={e => set({ captionText: e.target.value }, `c:${id}`)} /></label>
       <label className="field"><span>Length (seconds)</span><input aria-label="Length in seconds" type="number" step={0.5} min={MIN_FRAMES / fps} max={MAX_FRAMES / fps} value={+(s.targetFrames / fps).toFixed(2)} onChange={e => { const f = Math.round(Number(e.target.value) * fps); if (Number.isFinite(f)) set({ targetFrames: Math.min(MAX_FRAMES, Math.max(MIN_FRAMES, f)) }, `l:${id}`); }} /></label>
       <div className="row" style={{ flexWrap: "wrap" }}>
