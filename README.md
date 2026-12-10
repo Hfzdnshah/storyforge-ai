@@ -91,7 +91,7 @@ Server:
 | `COMFY_URL` | ComfyUI base URL | `http://127.0.0.1:8188` |
 | `COMFY_ALLOW_HOSTS` | Comma-separated extra hosts ComfyUI may use (owner allowlist) | empty (loopback only) |
 | `ZERNIO_API_KEY` | Zernio bearer token. Read only from the environment; never stored in files | unset |
-| `ZERNIO_BASE_URL` | Zernio API base | `https://zernio.com/api/v1` |
+| `ZERNIO_BASE_URL` | Zernio API base | `https://api.zernio.com/v2` |
 | `STORYFORGE_PUBLISH_LIVE` | Must be `1`, together with `--live` on a publishing command, to allow external writes | unset |
 | `STORYFORGE_COMFY_LIVE` | `1` enables the live ComfyUI read-only test | unset |
 | `STORYFORGE_ZERNIO_LIVE` | `1` enables the live Zernio read-only test | unset |

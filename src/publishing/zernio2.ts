@@ -1,12 +1,11 @@
-// Zernio API v2 adapter (https://api.zernio.com/v2). Same safety model as v1: dry-run by default, writes need liveWrites + valid consent, token only from env ZERNIO_API_KEY.
+// Zernio API v2 adapter (https://api.zernio.com/v2). Safety model: dry-run by default, writes need liveWrites + valid consent, token only from env ZERNIO_API_KEY.
 // v2 facts verified from docs.zernio.com (2026-12-09): ids are `id`, lists are {data, pagination:{nextCursor}}, errors are {error:{code,type,message,retryable,requestId}},
 // POST /posts takes Idempotency-Key and answers 201 (scheduled) or 202 (due now; publish job = job_post_{id} polled at GET /jobs/{jobId}), duplicate content = 409 duplicate_content (+details.existingPostId),
 // media = POST /media/uploads -> PUT uploadUrl -> complete (404 until the file reached storage). Live-verified 2026-12-09: complete = POST /media/uploads/{id}/complete (needs Idempotency-Key, as does create). NOT verifiable from docs: isDraft for non-TikTok, account-health route; see docs/spec/PUBLISHING.md.
 import fs from "node:fs";
 import { ProviderError, PLATFORMS, type AccountInfo, type PublishRequest, type PublishResult, type RemoteStatus, type ReconcileQuery, type UploadRequest, type UploadResult, type WriteAuth } from "./provider.js";
-import { ZernioProvider, type Http, type ZernioConfig } from "./zernio.js";
-
-export const ZERNIO_V2_BASE = "https://api.zernio.com/v2";
+import { ZernioProvider, ZERNIO_V2_BASE, type Http, type ZernioConfig } from "./zernio.js";
+export { ZERNIO_V2_BASE };
 const BAD_STATUS = /^(error|disconnected|expired|inactive|revoked|invalid|reauth|needs_reconnect)/i;
 const QUOTA = /quota|usage_billing|payment|billing|plan_limit|upgrade|insufficient/i;
 
@@ -138,8 +137,7 @@ export class ZernioV2Provider extends ZernioProvider {
   }
 }
 
-/** Factory: v2 is the default; ZERNIO_API_VERSION=v1 (or apiVersion:"v1") keeps the deprecated v1 adapter (support ends 2027-03-07). */
-export function createZernioProvider(cfg: ZernioConfig & { apiVersion?: "v1" | "v2" } = {}): ZernioProvider {
-  const env = cfg.env ?? process.env; const v = cfg.apiVersion ?? (env.ZERNIO_API_VERSION === "v1" ? "v1" : "v2");
-  return v === "v1" ? new ZernioProvider(cfg) : new ZernioV2Provider(cfg);
+/** Factory: always the v2 adapter. API v1 was removed from this app (Zernio ends v1 support 2027-03-07). */
+export function createZernioProvider(cfg: ZernioConfig = {}): ZernioV2Provider {
+  return new ZernioV2Provider(cfg);
 }

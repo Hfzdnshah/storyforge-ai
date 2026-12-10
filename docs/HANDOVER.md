@@ -9,7 +9,7 @@ Checks: `npm run typecheck`, `npm test`, `npm run e2e` (all green at handover: 2
 ## Done
 1. **Creator Studio UI** — scene editor (edit words, trim, reorder, regenerate/variant, delete, audio), undo, autosave; `src/creator/edit.ts`, `web/src/Editor.tsx`, `POST /api/creator/projects/:id/scenes`. Stale approvals rejected server-side by graph hash.
 2. **Local engines (free)** — ComfyUI (loopback-only, paid/custom nodes blocked) scene stills + Ollama script generation; `src/comfy/`, `src/providers/`, `web/src/Engines.tsx`, `docs/ENGINES.md`.
-3. **Publishing** — Zernio v2 default (`src/publishing/zernio2.ts`, factory `createZernioProvider`); v1 via `ZERNIO_API_VERSION=v1` (Zernio retires v1 2027-03-07). Spec: `docs/spec/PUBLISHING.md`.
+3. **Publishing** — Zernio v2 default (`src/publishing/zernio2.ts`, factory `createZernioProvider`); v1 adapter removed (Zernio retires v1 2027-03-07). Spec: `docs/spec/PUBLISHING.md`.
 
 ## Safety rules (do not weaken)
 Dry-run default. Live = `STORYFORGE_PUBLISH_LIVE=1` + `--live` + owner consent bound to export/metadata/account/platform/visibility/schedule. Token only from env `ZERNIO_API_KEY`, redacted, never in frontend. Ambiguous outcomes reconcile, never resend. No paid/mandatory APIs.

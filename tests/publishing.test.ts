@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest"; import fs from "node:fs"; import os from "node:os"; import path from "node:path"; import crypto from "node:crypto"; import { z } from "zod";
 import Fastify from "fastify";
 import { registerNode, runWorkflow, RunStore } from "../src/runtime/index.js"; import "../src/nodes/index.js";
-import { MockProvider, mockAccount, PublishingService, PublishingError, ZernioProvider, ZernioV2Provider, createZernioProvider, ProviderError, generateMetadata, zonedToUtc, utcToLocal, parseSchedule, sanitizeHashtags, calendar, registerPublishingRoutes, publishingCli, type Platform, type PostMetadata, type WriteAuth, type Consent } from "../src/publishing/index.js";
+import { MockProvider, mockAccount, PublishingService, PublishingError, ZernioV2Provider, createZernioProvider, ProviderError, generateMetadata, zonedToUtc, utcToLocal, parseSchedule, sanitizeHashtags, calendar, registerPublishingRoutes, publishingCli, type Platform, type PostMetadata, type WriteAuth, type Consent } from "../src/publishing/index.js";
 import { PublishingStore } from "../src/publishing/store.js";
 
 const T0 = Date.parse("2027-03-01T00:00:00Z"); // 08:00 Asia/Kuala_Lumpur
@@ -40,11 +40,6 @@ describe("time math (Asia/Kuala_Lumpur <-> UTC)", () => {
   it("rejects past schedules (draft and reschedule)", async () => {
     await expect(draft("instagram", { scheduledAt: "2027-02-28T09:00" })).rejects.toThrow(/past/);
     const j = await draft("instagram"); expect(() => svc.setSchedule(j.id, "2027-03-01T08:00", "owner")).toThrow(/past/);
-  });
-  it("Zernio request body sends KL wall time + IANA zone, never a past instant", () => {
-    const z = new ZernioProvider({ env: { ZERNIO_API_KEY: SECRET }, fetchImpl: (async () => { throw new Error("no net"); }) as any });
-    const b = z.buildPostBody({ accountId: "a", platform: "instagram", mediaUrl: "https://m/x.mp4", metadata: md("instagram"), scheduledAtUTC: "2027-03-02T01:00:00.000Z", timezone: "Asia/Kuala_Lumpur" });
-    expect(b.scheduledFor).toBe("2027-03-02T09:00:00"); expect(b.timezone).toBe("Asia/Kuala_Lumpur"); expect(b.publishNow).toBeUndefined();
   });
 });
 
@@ -94,11 +89,11 @@ describe("dry-run default", () => {
   });
   it("Zernio adapter: dry-run does zero network calls; live without a valid consent is refused", async () => {
     let calls = 0; const f = (async () => { calls++; return new Response("{}"); }) as any; const env = { ZERNIO_API_KEY: SECRET };
-    const dry = new ZernioProvider({ env, fetchImpl: f }); const j = await ready("instagram");
+    const dry = new ZernioV2Provider({ env, fetchImpl: f }); const j = await ready("instagram");
     const base = { idempotencyKey: "k", accountId: ACC.instagram, platform: "instagram" as const, mediaUrl: "u", metadata: j.metadata, scheduledAtUTC: j.scheduledAtUTC, timezone: j.timezone };
     const c = svc.store.getConsent(j.consentId!)!; const auth: WriteAuth = { consent: c, exportHash: j.assetHash, metadataHash: j.metadataHash, account: j.accountRef, platform: j.platform, visibility: j.visibility, schedule: j.scheduledAtUTC, now: clock.t };
     const r = await dry.scheduleOrPublish({ ...base, auth }); expect(r.dryRun).toBe(true); expect(calls).toBe(0);
-    const live = new ZernioProvider({ env, fetchImpl: f, liveWrites: true });
+    const live = new ZernioV2Provider({ env, fetchImpl: f, liveWrites: true });
     await expect(live.scheduleOrPublish({ ...base, auth: { ...auth, account: "other" } })).rejects.toMatchObject({ kind: "unauthorized_write" });
     await expect(live.scheduleOrPublish({ ...base, auth: { ...auth, consent: { ...c, actor: "graph:x" } } })).rejects.toMatchObject({ kind: "unauthorized_write" });
     await expect(live.scheduleOrPublish({ ...base, auth: { ...auth, consent: { ...c, revokedAt: 1 } } })).rejects.toMatchObject({ kind: "unauthorized_write" });
@@ -243,59 +238,13 @@ describe("automation policy", () => {
   });
 });
 
-describe("zernio adapter over a fake HTTP server", () => {
-  const J = (o: any, s = 200, h: any = {}) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json", ...h } });
-  const mk = (handler: (u: string, init: any, n: number) => Response | Promise<Response>, extra: any = {}) => { const log: Array<{ url: string; init: any }> = []; const waits: number[] = []; const f = (async (u: any, init: any) => { log.push({ url: String(u), init }); return handler(String(u), init, log.length); }) as any; const p = new ZernioProvider({ env: { ZERNIO_API_KEY: SECRET }, fetchImpl: f, sleep: async ms => { waits.push(ms); }, liveWrites: true, ...extra }); return { p, log, waits }; };
-  const auth = async (platform: Platform = "youtube") => { const j = await ready(platform); const c = svc.store.getConsent(j.consentId!)!; return { j, auth: { consent: c, exportHash: j.assetHash, metadataHash: j.metadataHash, account: j.accountRef, platform: j.platform, visibility: j.visibility, schedule: j.scheduledAtUTC, now: clock.t } as WriteAuth }; };
-  const pubReq = (j: any, auth: WriteAuth) => ({ idempotencyKey: "idem-1", accountId: j.accountRef, platform: j.platform, mediaUrl: "https://media.zernio.com/temp/x.mp4", metadata: j.metadata, scheduledAtUTC: j.scheduledAtUTC, timezone: j.timezone, auth });
-  it("lists accounts + health with Bearer auth from env only", async () => {
-    const { p, log } = mk(u => u.endsWith("/accounts") ? J({ accounts: [{ _id: "a1", platform: "tiktok", username: "x", isActive: true }] }) : J({ accounts: [{ accountId: "a1", canPost: false, needsReconnect: true, issues: ["Token expired"] }] }));
-    const a = await p.listAccounts(); expect(a[0]).toMatchObject({ id: "a1", canPost: false, needsReconnect: true }); expect(log[0].init.headers.Authorization).toBe(`Bearer ${SECRET}`); expect(log[0].url).toBe("https://zernio.com/api/v1/accounts");
-    await expect(new ZernioProvider({ env: {} }).listAccounts()).rejects.toMatchObject({ kind: "auth" });
-  });
-  it("429 honors Retry-After (bounded); persistent 429 surfaces rate_limited", async () => {
-    let n = 0; const { p, waits } = mk(() => (++n < 3 ? J({ message: "slow" }, 429, { "retry-after": "2" }) : J({ accounts: [] })));
-    await p.listAccounts(); expect(waits.slice(0, 2)).toEqual([2000, 2000]);
-    const { p: p2 } = mk(() => J({}, 429, { "retry-after": "999" })); await expect(p2.listAccounts()).rejects.toMatchObject({ kind: "rate_limited" });
-  });
-  it("5xx retried (bounded) for idempotent calls; 401/403 -> auth; media -> permanent_media; 402 -> quota", async () => {
-    let n = 0; const { p } = mk(() => (++n < 3 ? J({}, 503) : J({ accounts: [] }))); await p.listAccounts(); expect(n).toBeGreaterThanOrEqual(3);
-    const { p: bad, log } = mk(() => J({}, 500)); await expect(bad.listAccounts()).rejects.toMatchObject({ kind: "transient" }); expect(log.length).toBe(4);
-    await expect(mk(() => J({ message: "bad token" }, 401)).p.listAccounts()).rejects.toMatchObject({ kind: "auth" });
-    const { j, auth: au } = await auth(); await expect(mk(() => J({ code: "MEDIA_UNDECODABLE", message: "corrupt media" }, 400)).p.scheduleOrPublish(pubReq(j, au))).rejects.toMatchObject({ kind: "permanent_media" });
-    await expect(mk(() => J({ code: "payment_required", message: "pay" }, 402)).p.scheduleOrPublish(pubReq(j, au))).rejects.toMatchObject({ kind: "quota" });
-  });
-  it("create post: Idempotency-Key header, correct body, post id and status mapping; timeout is ambiguous and not resent", async () => {
-    const { j, auth: au } = await auth("youtube"); const { p, log } = mk(() => J({ post: { _id: "pz1", status: "scheduled", platforms: [{ platform: "youtube", status: "pending" }] } }, 201));
-    const r = await p.scheduleOrPublish(pubReq(j, au)); expect(r).toMatchObject({ dryRun: false, remotePostId: "pz1", state: "scheduled" }); const body = JSON.parse(log[0].init.body);
-    expect(log[0].init.headers["Idempotency-Key"]).toBe("idem-1"); expect(body.platforms[0]).toMatchObject({ platform: "youtube", accountId: ACC.youtube, platformSpecificData: { title: j.metadata.title, containsSyntheticMedia: true, madeForKids: false, visibility: "private" } }); expect(body.mediaItems[0]).toEqual({ type: "video", url: "https://media.zernio.com/temp/x.mp4" }); expect(body.scheduledFor).toBe("2027-03-02T09:00:00");
-    const t = mk(() => { throw new Error("ETIMEDOUT"); }); await expect(t.p.scheduleOrPublish(pubReq(j, au))).resolves.toBeDefined().catch(() => 0);
-    const t2 = mk(() => { throw new Error("socket hang up"); }, { maxRetries: 0 }); await expect(t2.p.scheduleOrPublish(pubReq(j, au))).rejects.toMatchObject({ kind: "ambiguous" });
-  });
-  it("TikTok body carries consent/preview flags and draft flag; instagram professional rule noted", async () => {
-    const { j, auth: au } = await auth("tiktok"); const z = new ZernioProvider({ env: { ZERNIO_API_KEY: SECRET }, liveWrites: true }); const b = z.buildPostBody({ ...pubReq(j, au), metadata: md("tiktok", "draft") });
-    expect(b.tiktokSettings).toMatchObject({ content_preview_confirmed: true, express_consent_given: true, draft: true, privacy_level: "SELF_ONLY" }); expect(b.scheduledFor).toBeUndefined(); expect(z.capabilities().platforms.find(x => x.platform === "instagram")!.requiresProfessionalAccount).toBe(true);
-  });
-  it("media upload: presign with auth, PUT to storage WITHOUT the API key", async () => {
-    const { j, auth: au } = await auth(); const { p, log } = mk((u, init) => u.endsWith("/media/presign") ? J({ uploadUrl: "https://storage.example/put?sig=1", publicUrl: "https://media.zernio.com/temp/x.mp4" }) : new Response("", { status: 200 }));
-    const r = await p.uploadMedia({ filePath: file, filename: "x.mp4", mime: "video/mp4", sha256: j.assetHash, auth: au }); expect(r.publicUrl).toMatch(/media\.zernio\.com/); const put = log[1]; expect(put.init.method).toBe("PUT"); expect(put.init.headers.Authorization).toBeUndefined();
-  });
-  it("status mapping, reconcile by content, 409 duplicate adopts existing", async () => {
-    const posts = [{ _id: "p9", status: "scheduled", content: "hello", scheduledFor: "2027-03-02T01:00:00.000Z", platforms: [{ platform: "instagram", accountId: { _id: "ia" }, status: "pending" }] }];
-    const { p } = mk(u => u.includes("/posts?") ? J({ posts }) : J({ post: { _id: "p9", status: "published", platforms: [{ status: "published", platformPostUrl: "https://www.instagram.com/reel/abc/" }] } }));
-    expect(await p.reconcile({ idempotencyKey: "k", accountId: "ia", platform: "instagram", scheduledAtUTC: "2027-03-02T01:00:00.000Z", caption: "hello" })).toMatchObject({ remotePostId: "p9", state: "scheduled" }); expect(await p.reconcile({ idempotencyKey: "k", accountId: "ia", platform: "instagram", scheduledAtUTC: null, caption: "other" })).toBeNull();
-    expect(await p.getStatus("p9")).toMatchObject({ state: "published", url: "https://www.instagram.com/reel/abc/" });
-    const { p: pd } = mk(() => J({ post: { _id: "p3", status: "published", platforms: [{ status: "published", platformSpecificData: { isDraft: true } }] } })); expect((await pd.getStatus("p3")).state).toBe("draft_delivered");
-  });
-});
-
 describe("zernio v2 adapter over a fake HTTP server", () => {
   const J = (o: any, s = 200, h: any = {}) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json", ...h } });
   const mk = (handler: (u: string, init: any, n: number) => Response | Promise<Response>, extra: any = {}) => { const log: Array<{ url: string; init: any }> = []; const f = (async (u: any, init: any) => { log.push({ url: String(u), init }); return handler(String(u), init, log.length); }) as any; const p = new ZernioV2Provider({ env: { ZERNIO_API_KEY: SECRET }, fetchImpl: f, sleep: async () => {}, liveWrites: true, jobPollMs: 0, ...extra }); return { p, log }; };
   const auth = async (platform: Platform = "youtube") => { const j = await ready(platform); const c = svc.store.getConsent(j.consentId!)!; return { j, auth: { consent: c, exportHash: j.assetHash, metadataHash: j.metadataHash, account: j.accountRef, platform: j.platform, visibility: j.visibility, schedule: j.scheduledAtUTC, now: clock.t } as WriteAuth }; };
   const pubReq = (j: any, au: WriteAuth) => ({ idempotencyKey: "idem-2", accountId: j.accountRef, platform: j.platform, mediaUrl: "https://media.zernio.com/temp/x.mp4", metadata: j.metadata, scheduledAtUTC: j.scheduledAtUTC, timezone: j.timezone, auth: au });
-  it("factory defaults to v2 on api.zernio.com/v2; v1 selectable", () => {
-    expect(createZernioProvider({ env: {} })).toBeInstanceOf(ZernioV2Provider); expect(createZernioProvider({ env: { ZERNIO_API_VERSION: "v1" } })).not.toBeInstanceOf(ZernioV2Provider);
+  it("factory returns the v2 adapter (ZERNIO_API_VERSION is ignored; v1 is gone)", () => {
+    expect(createZernioProvider({ env: {} })).toBeInstanceOf(ZernioV2Provider); expect(createZernioProvider({ env: { ZERNIO_API_VERSION: "v1" } })).toBeInstanceOf(ZernioV2Provider);
   });
   it("lists accounts with cursor pagination, reads id, Bearer from env", async () => {
     const { p, log } = mk(u => u.includes("cursor=c2") ? J({ data: [{ id: "a2", platform: "youtube", username: "y", isActive: false }], pagination: { nextCursor: null } }) : J({ data: [{ id: "a1", platform: "tiktok", username: "x", isActive: true }, { id: "z", platform: "linkedin" }], pagination: { nextCursor: "c2" } }));
@@ -386,7 +335,7 @@ describe("zernio v2 adapter over a fake HTTP server", () => {
 describe("no credential leak", () => {
   it("token echoed by an error body never reaches errors, job state, audit log or API views", async () => {
     const f = (async (u: any) => String(u).includes("/media/presign") ? new Response(JSON.stringify({ message: `invalid key ${SECRET} Bearer ${SECRET}` }), { status: 400 }) : new Response("{}")) as any;
-    const z = new ZernioProvider({ env: { ZERNIO_API_KEY: SECRET }, fetchImpl: f, liveWrites: true, sleep: async () => {} }); svc = new PublishingService(z, { dataRoot: root, liveWrites: true, now: () => clock.t });
+    const z = new ZernioV2Provider({ env: { ZERNIO_API_KEY: SECRET }, fetchImpl: f, liveWrites: true, sleep: async () => {} }); svc = new PublishingService(z, { dataRoot: root, liveWrites: true, now: () => clock.t });
     (z as any).listAccounts = async () => mkAccounts(); const j = await ready("instagram"); const r = await svc.run(j.id);
     const dump = JSON.stringify({ r, v: svc.view(svc.store.getJob(j.id)!), a: svc.store.auditLog(), rows: svc.store.listJobs() }); expect(dump).not.toContain(SECRET); expect(dump).not.toMatch(/SUPERSECRET/);
     const app = Fastify(); registerPublishingRoutes(app, { service: svc }); await app.ready(); const res = await app.inject({ method: "GET", url: `/api/publishing/jobs/${j.id}` }); expect(res.body).not.toContain(SECRET); await app.close();
