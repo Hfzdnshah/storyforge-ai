@@ -88,7 +88,7 @@ elseif ([string]::IsNullOrEmpty($env:ZERNIO_API_KEY)) {
 }
 else {
     $script:ranAny = $true
-    $zBase = 'https://zernio.com/api/v1'
+    $zBase = 'https://api.zernio.com/v2'
     if ($env:ZERNIO_BASE_URL) { $zBase = $env:ZERNIO_BASE_URL }
     $zBase = $zBase.TrimEnd('/')
     try {
@@ -99,7 +99,7 @@ else {
         else {
             $headers = @{ Authorization = ('Bearer ' + $env:ZERNIO_API_KEY) }
             $resp = Invoke-RestMethod -Method Get -Uri ($zBase + '/accounts') -Headers $headers -TimeoutSec 20
-            $accts = @($resp.accounts)
+            $accts = @($resp.data)  # v2 list envelope: { data, pagination }
             # Print counts per platform only: no usernames, no account IDs.
             $byPlatform = @($accts | Group-Object -Property platform | ForEach-Object { '{0}={1}' -f $_.Name, $_.Count })
             $summary = 'connected accounts={0}' -f $accts.Count
